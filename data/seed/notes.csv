@@ -1,0 +1,13 @@
+Item,Details
+Purpose,Fictional demo dataset for PerformAI development and dashboard testing.
+Student count,"90 students: 30 each in 1st, 2nd and 3rd year."
+USN patterns,1st: 4JK26AI001-030 | 2nd: 4JK25AI001-030 | 3rd: 4JK24AI001-030.
+4th year,"Not included, as requested."
+Semester scope,1st year: Sem I & II; 2nd year: Sem III & IV; 3rd year: Sem V only. Sem VI can be added later.
+Student names/genders,All fictional. Do not use as real student identities.
+Attendance,"Fictional per-subject attendance. Overall attendance should be calculated from summed classes attended / summed classes conducted, not by averaging subject percentages."
+Marks,"No IA, assignment, quiz, lab-execution or external marks have been invented."
+Teacher access,Detailed student records are scoped to the teacher's assigned subject. Other-subject information is limited to permitted class-level summaries.
+Teacher login,Teacher profiles and subject mappings are provided; login credentials are intentionally not generated.
+Sem VI,Not included; add when user supplies the subject and teacher details.
+Source of subjects,"Subject codes, titles, categories, academic years and teacher assignments are transcribed from the user's message."

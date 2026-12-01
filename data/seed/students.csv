@@ -1,0 +1,91 @@
+USN,Student_Name,Gender,Department,Year,Semesters_In_Scope,Data_Type
+4JK26AI001,Aarav Nayak,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI002,Ananya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI003,Aditya Mallya,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI004,Ishita Gowda,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI005,Ishaan Amin,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI006,Sneha Joshi,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI007,Karthik Shekar,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI008,Nisha Rai,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI009,Nikhil Naik,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI010,Meera Poojary,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI011,Akash Nayak,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI012,Shreya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI013,Pranav Mallya,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI014,Riya Gowda,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI015,Harish Amin,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI016,Priya Joshi,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI017,Yash Shekar,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI018,Keerthana Rai,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI019,Dhruv Naik,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI020,Vaishnavi Poojary,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI021,Suraj Nayak,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI022,Manya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI023,Tejas Mallya,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI024,Sanjitha Gowda,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI025,Abhinav Amin,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI026,Shruthi Joshi,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI027,Gautam Shekar,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI028,Nikita Rai,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI029,Sahil Naik,Male,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK26AI030,Neha Poojary,Female,Artificial Intelligence and Machine Learning (AIML),1st Year,"1, 2",Fictional demo data
+4JK25AI001,Aarav Nayak,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI002,Ananya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI003,Aditya Mallya,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI004,Ishita Gowda,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI005,Ishaan Amin,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI006,Sneha Joshi,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI007,Karthik Shekar,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI008,Nisha Rai,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI009,Nikhil Naik,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI010,Meera Poojary,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI011,Akash Nayak,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI012,Shreya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI013,Pranav Mallya,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI014,Riya Gowda,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI015,Harish Amin,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI016,Priya Joshi,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI017,Yash Shekar,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI018,Keerthana Rai,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI019,Dhruv Naik,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI020,Vaishnavi Poojary,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI021,Suraj Nayak,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI022,Manya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI023,Tejas Mallya,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI024,Sanjitha Gowda,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI025,Abhinav Amin,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI026,Shruthi Joshi,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI027,Gautam Shekar,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI028,Nikita Rai,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI029,Sahil Naik,Male,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK25AI030,Neha Poojary,Female,Artificial Intelligence and Machine Learning (AIML),2nd Year,"3, 4",Fictional demo data
+4JK24AI001,Aarav Nayak,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI002,Ananya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI003,Aditya Mallya,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI004,Ishita Gowda,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI005,Ishaan Amin,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI006,Sneha Joshi,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI007,Karthik Shekar,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI008,Nisha Rai,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI009,Nikhil Naik,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI010,Meera Poojary,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI011,Akash Nayak,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI012,Shreya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI013,Pranav Mallya,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI014,Riya Gowda,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI015,Harish Amin,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI016,Priya Joshi,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI017,Yash Shekar,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI018,Keerthana Rai,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI019,Dhruv Naik,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI020,Vaishnavi Poojary,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI021,Suraj Nayak,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI022,Manya Kamath,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI023,Tejas Mallya,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI024,Sanjitha Gowda,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI025,Abhinav Amin,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI026,Shruthi Joshi,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI027,Gautam Shekar,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI028,Nikita Rai,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI029,Sahil Naik,Male,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data
+4JK24AI030,Neha Poojary,Female,Artificial Intelligence and Machine Learning (AIML),3rd Year,5,Fictional demo data

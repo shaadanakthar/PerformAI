@@ -1,0 +1,26 @@
+Year,Semester,Academic_Year,Subject_Code,Subject_Name,Subject_Category,Assigned_Teachers,Data_Type
+1st Year,1,2024-2025,BMATS101,Mathematics for CSE Stream-I,Core,Mrs. Vishmitha Shetty; Ms. Nishmitha Shetty,User-provided subject structure
+1st Year,1,2024-2025,BPHYS102,Physics for CSE Stream,Core / Integrated,Mrs. Suchitha K; Mr. Amogh Shetty; Mrs. Nydile T,User-provided subject structure
+1st Year,1,2024-2025,BPOPS103,Principles of Programming Using C,Core / Integrated,Mr. Sayeesh; Mrs. Anupama K,User-provided subject structure
+1st Year,1,2024-2025,BESCK104C,Introduction to Electronics Communication,Core,Mrs. Pratheeksha N Rai,User-provided subject structure
+1st Year,1,2024-2025,BIDTK158,Innovation & Design Thinking,Side Subject,Mrs. Suchitha K,User-provided subject structure
+1st Year,2,2024-2025,BMATS201,Mathematics for CSE Stream-II,Core,Mrs. Vishmitha Shetty; Ms. Nishmitha Shetty,User-provided subject structure
+1st Year,2,2024-2025,BCHES202,Chemistry for CSE Stream,Core / Integrated,Mrs. Namrutha Kumari; Mrs. Nisha N; Ms. Devika Kottian,User-provided subject structure
+1st Year,2,2024-2025,BCED203,Computer-Aided Engineering Drawing,Core / Integrated,Mr. Sudhesh Shetty M; Dr. Vignesha Nayak; Mr. Prasad B G,User-provided subject structure
+1st Year,2,2024-2025,BPLCK205B,Introduction to Python Programming,Core / Integrated,Mrs. Sharanya P S; Mrs. Divya,User-provided subject structure
+1st Year,2,2024-2025,BICOK207,Indian Constitution,Side Subject,Prof. Vinod T Dsouza,User-provided subject structure
+2nd Year,3,2025-2026,BCS301,Mathematics For Computer Science,PCC,Mrs. N Namitha,User-provided subject structure
+2nd Year,3,2025-2026,BCS302,Digital Design and Computer Organization,IPCC,Mr. Saradh S Ravi; Mrs. Shilpa Shetty,User-provided subject structure
+2nd Year,3,2025-2026,BCS303,Operating System,IPCC,Dr. Chanchal Antony; Mrs. Nisha A Rai,User-provided subject structure
+2nd Year,3,2025-2026,BCS304,Data Structures and Applications,PCC,Mr. Sayeesh,User-provided subject structure
+2nd Year,3,2025-2026,BCS358D,Data Analytics with Excel,AEC (Side Subject),Mrs. Jamuna KM,User-provided subject structure
+2nd Year,4,2025-2026,BCS401,Analysis & Design of Algorithms,PCC/BSC,Mrs. Nisha A Rai,User-provided subject structure
+2nd Year,4,2025-2026,BAI402,Artificial Intelligence,IPCC,Mr. Sharad Shandh Ravi; Mr. Arul N,User-provided subject structure
+2nd Year,4,2025-2026,BCS403,Database Management Systems,IPCC,Ramya P M,User-provided subject structure
+2nd Year,4,2025-2026,BCSL404,Analysis & Design of Algorithms Lab,PCCL,Mrs. Nisha A Rai,User-provided subject structure
+2nd Year,4,2025-2026,BBOC407,Biology For Computer Engineers,BSC (Side Subject),Mrs. Namrutha Kumari,User-provided subject structure
+3rd Year,5,2026-2027,BCS501,Software Engineering & Project Management,PCC,Mrs. Deeptha Hegde,User-provided subject structure
+3rd Year,5,2026-2027,BCS502,Computer Networks,IPCC,Mr. Amareesh,User-provided subject structure
+3rd Year,5,2026-2027,BCS503,Theory of Computation,PCC,Dr. Vineetha Pais,User-provided subject structure
+3rd Year,5,2026-2027,BAIL504,Data Visualization Lab,PCCL,Mr. Sharad Shandhi Ravi,User-provided subject structure
+3rd Year,5,2026-2027,BCS508,Environmental Studies and E-waste Management,HSMS (Side Subject),Namratha Kumari,User-provided subject structure

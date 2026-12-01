@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-inter: "Inter", system-ui, -apple-system, sans-serif;
+  --font-space-grotesk: "Space Grotesk", system-ui, sans-serif;
+  --font-fraunces: "Fraunces", Georgia, serif;
+  --font-ibm-plex-sans: "IBM Plex Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-ibm-plex-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+body {
+  font-family: var(--font-inter);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-landing {
+  font-family: var(--font-ibm-plex-sans);
+}
+
+.font-landing-mono {
+  font-family: var(--font-ibm-plex-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-motion {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 27, 61, 0.15);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(168, 176, 196, 0.35);
+  border-radius: 9999px;
+}
