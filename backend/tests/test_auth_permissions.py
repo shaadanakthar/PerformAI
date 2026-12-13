@@ -21,8 +21,67 @@ def test_valid_teacher_login(client):
 def test_invalid_password_and_protected_routes(client):
     resp = client.post("/auth/login", json={"identifier": "4JK26AI001", "password": "wrong-password"})
     assert resp.status_code == 401
+    # Wrong password with mismatched selected role must not leak the account's registered role
+    wrong_pw_teacher_gate = client.post(
+        "/auth/login",
+        json={"identifier": "4JK26AI001", "password": "wrong-password", "role": "teacher"},
+    )
+    assert wrong_pw_teacher_gate.status_code == 401
+    assert wrong_pw_teacher_gate.json()["detail"] == "Invalid credentials"
     assert client.get("/students/me/dashboard").status_code == 401
     assert client.get("/teachers/me/dashboard").status_code == 401
+
+
+def test_role_lock_rejects_mismatched_login_gate(client):
+    # Teacher attempting student gate
+    teacher_as_student = client.post(
+        "/auth/login",
+        json={
+            "identifier": "TCH001",
+            "password": settings.DEMO_DEFAULT_TEACHER_PASS,
+            "role": "student",
+        },
+    )
+    assert teacher_as_student.status_code == 403
+    assert (
+        teacher_as_student.json()["detail"]
+        == "This account is registered as a teacher. Please choose Teacher to continue."
+    )
+
+    # Student attempting teacher gate
+    student_as_teacher = client.post(
+        "/auth/login",
+        json={
+            "identifier": "4JK26AI001",
+            "password": settings.DEMO_DEFAULT_STUDENT_PASS,
+            "role": "teacher",
+        },
+    )
+    assert student_as_teacher.status_code == 403
+    assert (
+        student_as_teacher.json()["detail"]
+        == "This account is registered as a student. Please choose Student to continue."
+    )
+
+    # Matching role succeeds
+    ok_student = client.post(
+        "/auth/login",
+        json={
+            "identifier": "4JK26AI001",
+            "password": settings.DEMO_DEFAULT_STUDENT_PASS,
+            "role": "student",
+        },
+    )
+    assert ok_student.status_code == 200
+    ok_teacher = client.post(
+        "/auth/login",
+        json={
+            "identifier": "TCH001",
+            "password": settings.DEMO_DEFAULT_TEACHER_PASS,
+            "role": "teacher",
+        },
+    )
+    assert ok_teacher.status_code == 200
 
 
 def test_student_cannot_access_other_student_or_teacher_routes(client):

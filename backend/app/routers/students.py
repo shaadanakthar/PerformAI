@@ -180,6 +180,8 @@ def get_my_student_dashboard(current_user: User = Depends(require_student), db: 
     tasks = []
     if plan:
         for t in plan.tasks:
+            if t.intervention_id is not None:
+                continue
             subj = db.get(Subject, t.subject_id) if t.subject_id else None
             tasks.append({
                 "id": t.id,
@@ -262,8 +264,19 @@ def toggle_study_task(task_id: int, current_user: User = Depends(require_student
     )
     if not task:
         raise HTTPException(status_code=404, detail="Study task not found")
-    task.is_completed = not task.is_completed
-    task.completed_at = datetime.now(timezone.utc) if task.is_completed else None
+    if task.intervention_id is not None:
+        from app.models.intelligence import Intervention
+
+        iv = db.get(Intervention, task.intervention_id)
+        if not iv or iv.status in ("proposed", "completed", "cancelled", "dismissed"):
+            raise HTTPException(status_code=400, detail="Completed or inactive intervention tasks cannot be modified.")
+        task.is_completed = not task.is_completed
+        task.completed_at = datetime.now(timezone.utc) if task.is_completed else None
+        if task.is_completed and iv.status in ("approved", "acknowledged"):
+            iv.status = "in_progress"
+    else:
+        task.is_completed = not task.is_completed
+        task.completed_at = datetime.now(timezone.utc) if task.is_completed else None
     db.commit()
     return {"id": task.id, "is_completed": task.is_completed}
 

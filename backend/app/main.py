@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
-from app.core.database import Base, SessionLocal, engine
+from app.core.database import Base, SessionLocal, engine, ensure_schema_upgrades
 from app.routers import (
     ai_rag,
     attendance,
@@ -23,6 +23,7 @@ from app.services.seed_service import seed_database_if_empty
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    ensure_schema_upgrades(engine)
     db = SessionLocal()
     try:
         seed_database_if_empty(db)
@@ -67,4 +68,5 @@ def health_check():
         "institution": "AJ Institute of Engineering and Technology",
         "department": "AIML",
         "gemini_configured": bool(settings.GEMINI_API_KEY.strip()),
+        "gemini_model": settings.GEMINI_MODEL,
     }

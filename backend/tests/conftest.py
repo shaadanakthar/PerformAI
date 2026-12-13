@@ -14,7 +14,7 @@ TEST_DB_PATH = BACKEND_DIR / "test_performai.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
 os.environ["GEMINI_API_KEY"] = ""
 
-from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine, ensure_schema_upgrades  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.seed_service import seed_database_if_empty  # noqa: E402
 
@@ -24,6 +24,7 @@ def client():
     if TEST_DB_PATH.exists():
         TEST_DB_PATH.unlink()
     Base.metadata.create_all(bind=engine)
+    ensure_schema_upgrades(engine)
     db = SessionLocal()
     try:
         seed_database_if_empty(db)

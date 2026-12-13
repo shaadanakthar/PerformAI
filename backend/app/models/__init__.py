@@ -21,10 +21,13 @@ from app.models.performance import (
     IA3RecoveryRecord,
 )
 from app.models.intelligence import (
+    AIChatMessage,
     AuditLog,
     DocumentChunk,
+    ImportPreview,
     Intervention,
     InterventionOutcome,
+    InterventionSubmission,
     ModelVersion,
     Notification,
     Prediction,
@@ -64,8 +67,11 @@ __all__ = [
     "QuizAttempt",
     "Intervention",
     "InterventionOutcome",
+    "InterventionSubmission",
     "ModelVersion",
     "Prediction",
     "PredictionExplanation",
     "AuditLog",
+    "AIChatMessage",
+    "ImportPreview",
 ]

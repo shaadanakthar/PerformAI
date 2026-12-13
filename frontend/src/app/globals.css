@@ -8,11 +8,121 @@
   --font-fraunces: "Fraunces", Georgia, serif;
   --font-ibm-plex-sans: "IBM Plex Sans", "Inter", system-ui, -apple-system, sans-serif;
   --font-ibm-plex-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-instrument-sans: "Instrument Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-instrument-serif: "Instrument Serif", Georgia, serif;
+  --landing-bg: #050505;
+  --landing-fg: #ffffff;
+  --landing-muted: rgba(255, 255, 255, 0.64);
+  --landing-accent: #d4ff3f;
+  --landing-hairline: rgba(255, 255, 255, 0.12);
+  --landing-glass-bg: rgba(255, 255, 255, 0.06);
+  --landing-glass-fallback: rgba(20, 20, 20, 0.9);
+  --landing-glass-border: rgba(255, 255, 255, 0.14);
+  --landing-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 body {
   font-family: var(--font-inter);
   -webkit-font-smoothing: antialiased;
+}
+
+.landing-root {
+  background-color: var(--landing-bg);
+  color: var(--landing-fg);
+  font-family: var(--font-inter);
+}
+
+.landing-display {
+  font-family: var(--font-instrument-sans);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
+.landing-serif-italic {
+  font-family: var(--font-instrument-serif);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.landing-label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.landing-glass {
+  background: var(--landing-glass-fallback);
+  border: 1px solid var(--landing-glass-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  border-radius: 24px;
+}
+
+@supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
+  .landing-glass {
+    background: var(--landing-glass-bg);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    backdrop-filter: blur(24px) saturate(140%);
+  }
+}
+
+.landing-glass-nav {
+  background: rgba(20, 20, 20, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  border-radius: 20px;
+}
+
+@supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
+  .landing-glass-nav {
+    background: rgba(255, 255, 255, 0.06);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    backdrop-filter: blur(24px) saturate(140%);
+  }
+  .landing-glass-nav[data-scrolled="true"] {
+    background: rgba(14, 14, 14, 0.72);
+    -webkit-backdrop-filter: blur(32px) saturate(150%);
+    backdrop-filter: blur(32px) saturate(150%);
+  }
+}
+
+.landing-glass-cursor {
+  position: relative;
+  overflow: hidden;
+}
+
+.landing-glass-cursor::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms var(--landing-ease);
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 255, 255, 0.08),
+    transparent 65%
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .landing-glass-cursor:hover::before {
+    opacity: 1;
+  }
+}
+
+@keyframes landing-hero-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+.landing-hero-float {
+  animation: landing-hero-float 6s ease-in-out infinite;
+  will-change: transform;
 }
 
 .font-landing {
@@ -25,9 +135,14 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .landing-motion {
+  .landing-motion,
+  .landing-hero-float {
     animation: none !important;
-    transition: none !important;
+    transition: opacity 180ms ease !important;
+    transform: none !important;
+  }
+  .landing-glass-cursor::before {
+    display: none;
   }
 }
 
@@ -42,4 +157,38 @@ body {
 ::-webkit-scrollbar-thumb {
   background: rgba(168, 176, 196, 0.35);
   border-radius: 9999px;
+}
+
+/* Teacher workspace restrained glass & tabular utilities */
+.teacher-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.teacher-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.teacher-glass-surface {
+  background: rgba(12, 58, 70, 0.96);
+  border-color: #1f5563;
+  box-shadow: inset 0 1px 0 rgba(251, 246, 233, 0.14);
+}
+
+@supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
+  .teacher-glass-surface {
+    background: rgba(7, 42, 51, 0.84);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    backdrop-filter: blur(24px) saturate(140%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .teacher-motion {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
 }

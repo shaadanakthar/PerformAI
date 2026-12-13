@@ -67,6 +67,7 @@ export function StudentShell({ children }: { children: React.ReactNode }) {
   }, [mobileOpen]);
 
   const logout = () => {
+    apiFetch("/auth/logout", { method: "POST" }).catch(() => {});
     clearAuthSession();
     router.push("/login");
   };

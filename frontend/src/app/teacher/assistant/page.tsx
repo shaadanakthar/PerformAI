@@ -38,6 +38,13 @@ export default function TeacherAssistantPage() {
       })
       .catch(() => {});
     loadDocs();
+    apiFetch<{ items: any[] }>("/ai-teaching-assistant/history")
+      .then((res) => {
+        if (res.items && res.items.length > 0) {
+          setMessages(res.items);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const ask = async (qText: string) => {

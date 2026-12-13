@@ -49,6 +49,26 @@ def calculate_subject_attendance(classes_attended: int, total_classes_conducted:
     )
 
 
+def is_attendance_eligible(
+    attendance_pct: float,
+    condonation_status: str = "none",
+    *,
+    min_threshold: float = 85.0,
+    condonation_floor: float = 75.0,
+) -> bool:
+    """
+    VTU CBCS 15OB 3.1 / 3.4 attendance eligibility:
+    - >= 85%: eligible under normal rules
+    - 75% to < 85%: condonation zone; eligible only when condonation_status == 'approved'
+    - < 75%: detained / ineligible
+    """
+    if attendance_pct >= min_threshold:
+        return True
+    if attendance_pct >= condonation_floor:
+        return condonation_status == "approved"
+    return False
+
+
 def calculate_overall_attendance(records: list[tuple[int, int]]) -> float:
     """Aggregate attendance strictly as sum(attended) / sum(conducted) * 100."""
     total_attended = sum(max(0, a) for a, _ in records)
@@ -82,11 +102,14 @@ def calculate_ia_component(
     ia3_eligibility_threshold: Optional[float] = None,
 ) -> IACalculation:
     avg_initial = (ia1_50 + ia2_50) / 2.0
+    eligible_by_threshold = (
+        ia3_eligibility_threshold is None or avg_initial <= ia3_eligibility_threshold
+    )
     if ia3_eligibility_threshold is not None:
-        if avg_initial <= ia3_eligibility_threshold:
+        if eligible_by_threshold:
             elig_reason = f"Eligible: initial IA average {avg_initial:.2f} <= configured threshold {ia3_eligibility_threshold:.2f}"
         else:
-            elig_reason = f"Not triggered by threshold ({avg_initial:.2f} > {ia3_eligibility_threshold:.2f}); preserved raw IA3 if recorded"
+            elig_reason = f"Ineligible: initial IA average {avg_initial:.2f} > configured threshold {ia3_eligibility_threshold:.2f}; IA1 and IA2 retained"
     else:
         elig_reason = "IA3 eligibility threshold pending configuration; recovery evaluated on IA3 score"
 
@@ -95,6 +118,11 @@ def calculate_ia_component(
         ia3_passed = False
         replacement_applied = False
         ia3_status = "Not attempted"
+    elif not eligible_by_threshold:
+        retained = (ia1_50, ia2_50)
+        ia3_passed = ia3_50 >= ia3_recovery_min_pass
+        replacement_applied = False
+        ia3_status = "Ineligible above configured IA threshold; IA1 and IA2 retained"
     elif ia3_50 >= ia3_recovery_min_pass:
         sorted_three = sorted([ia1_50, ia2_50, ia3_50], reverse=True)
         retained = (sorted_three[0], sorted_three[1])
@@ -207,25 +235,26 @@ def evaluate_subject_result(
     )
 
 
-def compute_sgpa(subject_credits_and_points: list[tuple[Optional[float], int, bool]]) -> tuple[Optional[float], float, float]:
+def compute_sgpa(subject_credits_and_points: list[tuple[Optional[float], Optional[int], bool]]) -> tuple[Optional[float], float, float]:
     """
-    subject_credits_and_points: list of (credits, grade_point, is_non_credit)
+    subject_credits_and_points: list of (credits, grade_point_or_none, is_non_credit)
     Returns (sgpa_or_none, credits_registered, credits_earned).
     Non-credit courses are excluded per VTU CBCS 15OB 7.2.
-    If any credit-bearing subject has credits=None, returns sgpa=None (pending configuration).
+    If any credit-bearing subject has credits=None or grade_point=None (pending external),
+    returns sgpa=None (pending completion/configuration).
     """
     credit_courses = [(c, gp) for c, gp, non_cred in subject_credits_and_points if not non_cred]
     if not credit_courses:
         return None, 0.0, 0.0
-    if any(c is None for c, _ in credit_courses):
+    if any(c is None or gp is None for c, gp in credit_courses):
         return None, 0.0, 0.0
 
     total_credits = sum(float(c) for c, _ in credit_courses if c is not None)
     if total_credits <= 0:
         return None, 0.0, 0.0
 
-    total_credit_points = sum(float(c) * gp for c, gp in credit_courses if c is not None)
-    earned_credits = sum(float(c) for c, gp in credit_courses if c is not None and gp > 0)
+    total_credit_points = sum(float(c) * int(gp) for c, gp in credit_courses if c is not None and gp is not None)
+    earned_credits = sum(float(c) for c, gp in credit_courses if c is not None and gp is not None and gp > 0)
     sgpa = round(total_credit_points / total_credits, 2)
     return sgpa, round(total_credits, 2), round(earned_credits, 2)
 

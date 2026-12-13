@@ -26,6 +26,8 @@ class User(Base):
     username = Column(String(64), unique=True, nullable=False, index=True)
     role = Column(String(20), nullable=False, index=True)  # "student" or "teacher"
     password_hash = Column(String(256), nullable=False)
+    token_version = Column(Integer, default=1, nullable=False)
+    password_changed_at = Column(DateTime(timezone=True), nullable=True)
     is_demo = Column(Boolean, default=True, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

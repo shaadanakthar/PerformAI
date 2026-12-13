@@ -1,22 +1,26 @@
 import json
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit_log
 from app.core.database import get_db
 from app.core.security import (
+    assert_operator_authorized,
     assert_teacher_assigned_to_subject,
     get_current_user,
     get_teacher_assigned_subject_ids,
+    is_valid_operator_token,
     require_teacher,
 )
 from app.models.academic import Student, Subject, SubjectEnrolment, SystemSetting, Teacher, User
-from app.models.intelligence import AuditLog, Intervention, Prediction
+from app.models.intelligence import AuditLog, ImportPreview, Intervention, Prediction
 from app.models.performance import AssessmentMarks, AttendanceRecord, ExaminationResult
 from app.schemas.common import SystemSettingUpdateRequest, TeacherNameUpdateRequest
 from app.services.importer import (
+    _PREVIEW_CACHE,
     commit_import_preview,
     generate_template_bytes,
     parse_upload_dataframe,
@@ -41,12 +45,16 @@ def download_import_template(import_type: str, fmt: str = "csv", current_user: U
 async def preview_bulk_import(
     import_type: str = Form(...),
     file: UploadFile = File(...),
+    x_operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token"),
+    x_dev_operator_token: Optional[str] = Header(default=None, alias="X-Dev-Operator-Token"),
     current_user: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
+    if import_type in ("students", "teachers"):
+        assert_operator_authorized(x_operator_token, x_dev_operator_token)
     df = await parse_upload_dataframe(file)
     assigned = get_teacher_assigned_subject_ids(db, current_user.teacher_profile.id)
-    # Scope attendance/marks imports to teacher's assigned subjects; student/teacher imports allowed for demo setup
+    # Scope attendance/marks imports strictly to teacher's assigned subjects
     scoped_ids = assigned if import_type in ("attendance", "marks") else None
     return validate_import_preview(db, import_type=import_type, df=df, user_id=current_user.id, assigned_subject_ids=scoped_ids)
 
@@ -54,9 +62,15 @@ async def preview_bulk_import(
 @router.post("/imports/commit/{preview_id}")
 def commit_bulk_import(
     preview_id: str,
+    x_operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token"),
+    x_dev_operator_token: Optional[str] = Header(default=None, alias="X-Dev-Operator-Token"),
     current_user: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
+    preview_row = db.query(ImportPreview).filter(ImportPreview.id == preview_id).first()
+    preview_type = preview_row.import_type if preview_row else (_PREVIEW_CACHE.get(preview_id) or {}).get("import_type")
+    if preview_type in ("students", "teachers"):
+        assert_operator_authorized(x_operator_token, x_dev_operator_token)
     return commit_import_preview(db, preview_id=preview_id, current_user=current_user)
 
 
@@ -165,8 +179,40 @@ def export_report(
 
 
 @router.get("/audit")
-def list_audit_logs(current_user: User = Depends(require_teacher), db: Session = Depends(get_db)):
-    logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(100).all()
+def list_audit_logs(
+    x_operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token"),
+    x_dev_operator_token: Optional[str] = Header(default=None, alias="X-Dev-Operator-Token"),
+    current_user: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+):
+    operator_ok = is_valid_operator_token(x_operator_token or x_dev_operator_token)
+    query = db.query(AuditLog)
+    if not operator_ok:
+        assigned_ids = get_teacher_assigned_subject_ids(db, current_user.teacher_profile.id)
+        assigned_codes = [
+            row[0]
+            for row in db.query(Subject.code).filter(Subject.id.in_(assigned_ids or [-1])).all()
+        ]
+        assigned_iv_ids = [
+            str(row[0])
+            for row in db.query(Intervention.id).filter(Intervention.subject_id.in_(assigned_ids or [-1])).all()
+        ]
+        filters = [AuditLog.user_id == current_user.id]
+        if assigned_iv_ids:
+            filters.append(
+                (AuditLog.entity_type == "intervention") & (AuditLog.entity_id.in_(assigned_iv_ids))
+            )
+        for code in assigned_codes:
+            filters.append(
+                (AuditLog.entity_type == "subject") & (AuditLog.entity_id == code)
+            )
+            filters.append(
+                AuditLog.entity_type.in_(["attendance_record", "assessment_marks"])
+                & (AuditLog.entity_id.endswith(f":{code}") | AuditLog.entity_id.contains(f":{code}:"))
+            )
+        query = query.filter(or_(*filters))
+
+    logs = query.order_by(AuditLog.created_at.desc()).limit(100).all()
     return [
         {
             "id": l.id,
@@ -202,9 +248,12 @@ def get_settings(current_user: User = Depends(get_current_user), db: Session = D
 def update_setting(
     key: str,
     payload: SystemSettingUpdateRequest,
+    x_operator_token: Optional[str] = Header(default=None, alias="X-Operator-Token"),
+    x_dev_operator_token: Optional[str] = Header(default=None, alias="X-Dev-Operator-Token"),
     current_user: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
+    assert_operator_authorized(x_operator_token, x_dev_operator_token)
     setting = db.query(SystemSetting).filter(SystemSetting.key == key).first()
     if not setting:
         raise HTTPException(status_code=404, detail="Setting not found")

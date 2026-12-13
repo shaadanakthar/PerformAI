@@ -28,6 +28,7 @@ export default function StudentMentorPage() {
   const [uploading, setUploading] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
   const [quiz, setQuiz] = useState<any>(null);
+  const [quizDifficulty, setQuizDifficulty] = useState<string>("adaptive");
   const [quizLoading, setQuizLoading] = useState(false);
   const [quizSubmitting, setQuizSubmitting] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
@@ -43,6 +44,13 @@ export default function StudentMentorPage() {
       })
       .catch(() => {});
     loadDocs();
+    apiFetch<{ items: any[] }>("/ai-mentor/history")
+      .then((res) => {
+        if (res.items && res.items.length > 0) {
+          setMessages(res.items);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const sendMessage = async (e: React.FormEvent) => {
@@ -116,7 +124,11 @@ export default function StudentMentorPage() {
     try {
       const res = await apiFetch("/ai-mentor/quiz/generate", {
         method: "POST",
-        body: JSON.stringify({ subject_id: targetSubj, difficulty: "adaptive", num_questions: 4 }),
+        body: JSON.stringify({
+          subject_id: targetSubj,
+          difficulty: quizDifficulty,
+          num_questions: 4,
+        }),
       });
       setQuiz(res);
     } catch (err: any) {
@@ -281,19 +293,32 @@ export default function StudentMentorPage() {
           </section>
 
           <section className="rounded-2xl bg-[#F6EEDC] p-5 text-[#0F1B3D] sm:p-6">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <BookMarked className="h-4 w-4 text-[#B5381A]" strokeWidth={1.5} />
                 <h2 className="font-fraunces text-lg font-semibold">Adaptive Quiz</h2>
               </div>
-              <button
-                type="button"
-                disabled={quizLoading || subjects.length === 0}
-                onClick={generateQuiz}
-                className="min-h-[40px] rounded-lg bg-[#FF7A59] px-3.5 text-xs font-semibold text-[#0F1B3D] transition-colors duration-150 hover:bg-[#ff8d70] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F1B3D]"
-              >
-                {quizLoading ? "Building..." : "New quiz"}
-              </button>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Quiz difficulty"
+                  value={quizDifficulty}
+                  onChange={(e) => setQuizDifficulty(e.target.value)}
+                  className="h-10 rounded-lg border border-[#0F1B3D]/20 bg-white px-2.5 text-xs font-medium text-[#0F1B3D]"
+                >
+                  <option value="adaptive">Adaptive</option>
+                  <option value="easy">Easy</option>
+                  <option value="medium">Medium</option>
+                  <option value="hard">Hard</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={quizLoading || subjects.length === 0}
+                  onClick={generateQuiz}
+                  className="min-h-[40px] rounded-lg bg-[#FF7A59] px-3.5 text-xs font-semibold text-[#0F1B3D] transition-colors duration-150 hover:bg-[#ff8d70] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F1B3D]"
+                >
+                  {quizLoading ? "Building..." : "New quiz"}
+                </button>
+              </div>
             </div>
 
             {quizError && (
@@ -342,11 +367,29 @@ export default function StudentMentorPage() {
                   {quizSubmitting ? "Submitting..." : "Submit quiz"}
                 </button>
                 {quizResult && (
-                  <div className="flex items-center gap-2 rounded-lg bg-emerald-100 p-3 text-xs font-semibold tabular-nums text-emerald-950">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>
-                      Score: {quizResult.score}/{quizResult.max_score} ({quizResult.percentage}%)
-                    </span>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 rounded-lg bg-emerald-100 p-3 text-xs font-semibold tabular-nums text-emerald-950">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                      <span>
+                        Score: {quizResult.score}/{quizResult.max_score} ({quizResult.percentage}%) ·{" "}
+                        {quizResult.difficulty}
+                      </span>
+                    </div>
+                    {(quizResult.feedback || []).map((fb: any) => (
+                      <div
+                        key={fb.id}
+                        className={`rounded-lg border p-2.5 text-[11px] ${
+                          fb.correct
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                            : "border-[#FF7A59]/40 bg-[#FF7A59]/10 text-[#0F1B3D]"
+                        }`}
+                      >
+                        <p className="font-semibold">
+                          {fb.id.toUpperCase()}: {fb.correct ? "Correct" : `Correct answer: ${fb.correct_option}`}
+                        </p>
+                        <p className="mt-0.5 opacity-85">{fb.explanation}</p>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

@@ -14,8 +14,13 @@ from app.core.security import (
 from app.models.academic import Student, Subject, SubjectEnrolment, SystemSetting, User
 from app.models.performance import AssessmentMarks, AssessmentTemplate, AttendanceRecord, ExaminationResult, IA3RecoveryRecord
 from app.schemas.common import MarksEntryRequest
-from app.services.academic_engine import calculate_ia_component, evaluate_subject_result
-from app.services.summary_service import recalculate_student_summaries
+from app.services.academic_engine import calculate_ia_component
+from app.services.summary_service import (
+    recalculate_student_summaries,
+    resolve_academic_settings,
+    sync_subject_examination_result,
+)
+from app.services.ml_service import refresh_student_prediction
 
 router = APIRouter(tags=["Assessments, Marks & Results"])
 
@@ -74,18 +79,13 @@ def save_or_submit_marks(
         db.add(enrol)
         db.flush()
 
-    ia3_thresh_setting = db.query(SystemSetting).filter(SystemSetting.key == "ia3_eligibility_threshold").first()
-    ia3_thresh = None
-    if ia3_thresh_setting:
-        val = json.loads(ia3_thresh_setting.value_json)
-        if isinstance(val, (int, float)):
-            ia3_thresh = float(val)
-
+    cfg = resolve_academic_settings(db)
     ia_calc = calculate_ia_component(
         payload.ia1_50,
         payload.ia2_50,
         payload.ia3_50,
-        ia3_eligibility_threshold=ia3_thresh,
+        ia3_recovery_min_pass=cfg["ia3_recovery_min_pass"],
+        ia3_eligibility_threshold=cfg["ia3_eligibility_threshold"],
     )
 
     if subject.is_lab:
@@ -102,24 +102,6 @@ def save_or_submit_marks(
         cw_total = round(a1 + a2 + qz, 2)
         viva = rec_m = exe = None
         cw_type = "Continuous assessment: Assignment 1 8 + Assignment 2 8 + Quiz 9"
-
-    ext_raw = payload.external_raw_100 if payload.external_raw_100 is not None else 0.0
-    tpl = subject.assessment_template
-    ext_min = tpl.external_min_pass_raw if tpl else 35.0
-    cbcs_prac_setting = db.query(SystemSetting).filter(SystemSetting.key == "cbcs_practical_external_min_40").first()
-    if subject.is_lab and cbcs_prac_setting and json.loads(cbcs_prac_setting.value_json) is True:
-        ext_min = 40.0
-    agg_min = tpl.aggregate_min_pass if tpl else 40.0
-
-    res_calc = evaluate_subject_result(
-        ia_component_25=ia_calc.ia_component_25,
-        coursework_total_25=cw_total,
-        external_raw_100=ext_raw,
-        external_min_pass_raw=ext_min,
-        aggregate_min_pass=agg_min,
-        is_lab=subject.is_lab,
-        attempt_number=enrol.attempt_number,
-    )
 
     marks = db.query(AssessmentMarks).filter(AssessmentMarks.enrolment_id == enrol.id).first()
     prev = None
@@ -155,8 +137,6 @@ def save_or_submit_marks(
     marks.coursework_type = cw_type
     marks.coursework_total_25 = cw_total
     marks.external_raw_100 = payload.external_raw_100
-    marks.external_converted_50 = res_calc.external_converted_50 if payload.external_raw_100 is not None else None
-    marks.overall_total_100 = res_calc.overall_total_100 if payload.external_raw_100 is not None else round(ia_calc.ia_component_25 + cw_total, 2)
     marks.workflow_state = payload.workflow_state
     marks.updated_by_teacher_id = current_user.teacher_profile.id
     marks.is_demo = False
@@ -175,41 +155,17 @@ def save_or_submit_marks(
     ia3_rec.retained_scores = marks.ia_marks_used_top_two
     ia3_rec.eligibility_reason = ia_calc.eligibility_reason
 
-    if payload.external_raw_100 is not None:
-        att = (
-            db.query(AttendanceRecord)
-            .filter(AttendanceRecord.student_id == student.id, AttendanceRecord.subject_id == subject.id, AttendanceRecord.session_id.is_(None))
-            .first()
-        )
-        exam = (
-            db.query(ExaminationResult)
-            .filter(ExaminationResult.student_id == student.id, ExaminationResult.subject_id == subject.id, ExaminationResult.attempt_number == enrol.attempt_number)
-            .first()
-        )
-        if not exam:
-            exam = ExaminationResult(
-                student_id=student.id,
-                subject_id=subject.id,
-                semester_id=subject.semester_id,
-                attempt_number=enrol.attempt_number,
-                provisional_grade=res_calc.provisional_grade,
-                official_grade=res_calc.official_grade,
-                grade_point=res_calc.grade_point,
-            )
-            db.add(exam)
-        exam.overall_total_100 = res_calc.overall_total_100
-        exam.external_raw_100 = ext_raw
-        exam.external_passed = res_calc.external_passed
-        exam.aggregate_passed = res_calc.aggregate_passed
-        exam.attendance_eligible = (att.attendance_percentage >= 75.0) if att else True
-        exam.provisional_grade = res_calc.provisional_grade
-        exam.official_grade = res_calc.official_grade
-        exam.grade_point = res_calc.grade_point
-        exam.is_passed = res_calc.is_passed
-        exam.failure_reason = res_calc.failure_reason
-        exam.repeat_grade_capped_e = res_calc.repeat_grade_capped_e
+    res_calc = sync_subject_examination_result(
+        db,
+        student_id=student.id,
+        subject=subject,
+        enrolment=enrol,
+        marks=marks,
+        cfg=cfg,
+    )
 
     recalculate_student_summaries(db, student.id)
+    refresh_student_prediction(db, student.id, subject.id)
     record_audit_log(
         db,
         user_id=current_user.id,
@@ -236,10 +192,13 @@ def save_or_submit_marks(
         "workflow_state": marks.workflow_state,
         "ia_component_25": marks.ia_component_25,
         "coursework_total_25": marks.coursework_total_25,
+        "internal_total_50": round(ia_calc.ia_component_25 + cw_total, 2),
+        "external_raw_100": marks.external_raw_100,
         "overall_total_100": marks.overall_total_100,
         "ia3_status": ia_calc.ia3_status,
-        "official_grade": res_calc.official_grade if payload.external_raw_100 is not None else "-",
-        "failure_reason": res_calc.failure_reason if payload.external_raw_100 is not None else "Pending External",
+        "ia3_replacement_applied": ia_calc.replacement_applied,
+        "official_grade": res_calc.official_grade if res_calc else "-",
+        "failure_reason": res_calc.failure_reason if res_calc else "Pending External",
     }
 
 

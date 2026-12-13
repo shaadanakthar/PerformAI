@@ -20,6 +20,7 @@ export default function LoginPage() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [mismatchRole, setMismatchRole] = useState<"student" | "teacher" | null>(null);
   const [loading, setLoading] = useState(false);
   const [demo, setDemo] = useState<DemoData | null>(null);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
@@ -33,6 +34,7 @@ export default function LoginPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setMismatchRole(null);
     setLoading(true);
     try {
       const res = await apiFetch<{ access_token: string; user: any }>("/auth/login", {
@@ -42,7 +44,13 @@ export default function LoginPage() {
       setAuthSession(res.access_token, res.user);
       router.push(res.user.role === "student" ? "/student" : "/teacher");
     } catch (err: any) {
-      setError(err.message || "Sign in failed");
+      const msg = err.message || "Sign in failed";
+      setError(msg);
+      if (msg.includes("registered as a teacher")) {
+        setMismatchRole("teacher");
+      } else if (msg.includes("registered as a student")) {
+        setMismatchRole("student");
+      }
     } finally {
       setLoading(false);
     }
@@ -53,12 +61,23 @@ export default function LoginPage() {
     setIdentifier(id);
     setPassword(pass);
     setError(null);
+    setMismatchRole(null);
   };
 
   const resetDemoPasswords = async () => {
     setResetMsg(null);
+    const devToken = window.prompt(
+      "Enter the local X-Dev-Operator-Token to authorize demo password reset (dev only):"
+    );
+    if (!devToken) {
+      setResetMsg("Demo credential reset cancelled: valid X-Dev-Operator-Token is required.");
+      return;
+    }
     try {
-      const res = await apiFetch<{ message: string }>("/auth/demo-reset", { method: "POST" });
+      const res = await apiFetch<{ message: string }>("/auth/demo-reset", {
+        method: "POST",
+        headers: { "X-Dev-Operator-Token": devToken.trim() },
+      });
       setResetMsg(res.message);
     } catch (err: any) {
       setResetMsg(err.message);
@@ -143,9 +162,28 @@ export default function LoginPage() {
               </div>
 
               {error && (
-                <div className="flex items-start gap-2 rounded-xl border border-[#FF7A59]/40 bg-[#FF7A59]/10 p-3 text-xs text-[#FF7A59]">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FF7A59]/40 bg-[#FF7A59]/10 p-3 text-xs text-[#FF7A59]"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                  {mismatchRole && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRole(mismatchRole);
+                        setError(null);
+                        setMismatchRole(null);
+                      }}
+                      className="rounded-lg border border-white/25 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/10"
+                    >
+                      {mismatchRole === "teacher" ? "Switch to Teacher" : "Switch to Student"}
+                    </button>
+                  )}
                 </div>
               )}
 

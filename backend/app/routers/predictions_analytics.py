@@ -42,7 +42,7 @@ def get_model_performance(current_user: User = Depends(get_current_user), db: Se
         "name": mv.name if mv else "PerformAI-EarlyWarning-v1",
         "algorithm": mv.algorithm if mv else "Gradient Boosting",
         "training_dataset_info": mv.training_dataset_info if mv else "",
-        "is_demo_synthetic": True,
+        "is_demo_synthetic": bool(mv.is_demo_synthetic) if mv else True,
         "trained_at": mv.trained_at.isoformat() if mv else None,
         "calibration": json.loads(mv.calibration_json) if mv and mv.calibration_json else [],
         **metrics,
@@ -51,8 +51,14 @@ def get_model_performance(current_user: User = Depends(get_current_user), db: Se
 
 @router.post("/predictions/retrain")
 def retrain_models(current_user: User = Depends(require_teacher), db: Session = Depends(get_db)):
-    metrics = train_and_evaluate_models(db, refresh_predictions=True)
-    return {"status": "retrained", "is_demo_synthetic": True, **metrics}
+    metrics = train_and_evaluate_models(db, refresh_predictions=True, create_new_version=True)
+    mv = db.query(ModelVersion).filter(ModelVersion.is_active.is_(True)).order_by(ModelVersion.id.desc()).first()
+    return {
+        "status": "retrained",
+        "model_version_id": mv.id if mv else None,
+        "is_demo_synthetic": bool(mv.is_demo_synthetic) if mv else True,
+        **metrics,
+    }
 
 
 @router.post("/predictions/what-if")
@@ -147,6 +153,22 @@ def get_early_warning_radar(
         elif att_pct < 75:
             anomaly_flags.append(f"Attendance shortage ({att_pct:.1f}%)")
 
+        res = (
+            db.query(ExaminationResult)
+            .filter(ExaminationResult.student_id == st.id, ExaminationResult.subject_id == sub.id)
+            .order_by(ExaminationResult.attempt_number.desc())
+            .first()
+        )
+        missing_signals = []
+        if not a:
+            missing_signals.append("Attendance missing")
+        if not m or m.ia1_50 is None:
+            missing_signals.append("IA1 missing")
+        if not m or m.ia2_50 is None:
+            missing_signals.append("IA2 missing")
+        if not m or m.external_raw_100 is None:
+            missing_signals.append("External marks pending")
+
         item = {
             "student_id": st.id,
             "usn": st.usn,
@@ -157,6 +179,11 @@ def get_early_warning_radar(
             "risk_probability": p.risk_probability,
             "confidence_label": p.confidence_label,
             "data_sufficiency": p.data_sufficiency,
+            "model_version_id": p.model_version_id,
+            "prediction_updated_at": p.created_at.isoformat() if p.created_at else None,
+            "missing_signals": missing_signals,
+            "attendance_eligible": res.attendance_eligible if res else None,
+            "external_pending": (m is None or m.external_raw_100 is None),
             "timeline": [
                 {"stage": "IA1 (/50)", "score": ia1},
                 {"stage": "IA2 (/50)", "score": ia2},
@@ -190,10 +217,12 @@ def get_classroom_intelligence(current_user: User = Depends(require_teacher), db
         marks = db.query(AssessmentMarks).filter(AssessmentMarks.subject_id == sub.id).all()
         atts = db.query(AttendanceRecord).filter(AttendanceRecord.subject_id == sub.id, AttendanceRecord.session_id.is_(None)).all()
         results = db.query(ExaminationResult).filter(ExaminationResult.subject_id == sub.id).all()
+        completed_ext = [m.external_raw_100 for m in marks if m.external_raw_100 is not None]
+        completed_tot = [m.overall_total_100 for m in marks if m.overall_total_100 is not None]
         avg_ia = round(sum((m.ia_component_25 or 0) for m in marks) / max(1, len(marks)), 2)
         avg_cw = round(sum((m.coursework_total_25 or 0) for m in marks) / max(1, len(marks)), 2)
-        avg_ext = round(sum((m.external_raw_100 or 0) for m in marks) / max(1, len(marks)), 2)
-        avg_total = round(sum((m.overall_total_100 or 0) for m in marks) / max(1, len(marks)), 2)
+        avg_ext = round(sum(completed_ext) / len(completed_ext), 2) if completed_ext else 0.0
+        avg_total = round(sum(completed_tot) / len(completed_tot), 2) if completed_tot else 0.0
         avg_att = round(sum(a.attendance_percentage for a in atts) / max(1, len(atts)), 2)
         pass_rate = round((sum(1 for r in results if r.is_passed) / max(1, len(results))) * 100.0, 1)
 
@@ -274,7 +303,7 @@ def get_classroom_heatmap(subject_id: Optional[int] = None, current_user: User =
             "attendance_pct": atts.get(st.id, 0.0),
             "ia_25": m.ia_component_25 if m else 0.0,
             "cw_25": m.coursework_total_25 if m else 0.0,
-            "overall_100": m.overall_total_100 if m else 0.0,
+            "overall_100": m.overall_total_100 if m else None,
         })
     return {"subject": {"id": subj.id, "code": subj.code, "name": subj.name}, "cells": cells}
 

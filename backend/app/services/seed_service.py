@@ -575,10 +575,22 @@ def seed_database_if_empty(db: Session, workbook_path: Optional[str] = None) -> 
 
 
 def reset_demo_credentials(db: Session, actor_user=None) -> dict:
-    s_hash = hash_password(settings.DEMO_DEFAULT_STUDENT_PASS)
-    t_hash = hash_password(settings.DEMO_DEFAULT_TEACHER_PASS)
-    s_count = db.query(User).filter(User.is_demo.is_(True), User.role == "student").update({User.password_hash: s_hash})
-    t_count = db.query(User).filter(User.is_demo.is_(True), User.role == "teacher").update({User.password_hash: t_hash})
+    student_pw = (settings.DEMO_DEFAULT_STUDENT_PASS or "").strip()
+    teacher_pw = (settings.DEMO_DEFAULT_TEACHER_PASS or "").strip()
+    placeholders = {"", "change-me", "replace-me"}
+    if student_pw.lower() in placeholders or teacher_pw.lower() in placeholders:
+        raise ValueError(
+            "Configured demo passwords cannot be blank or placeholder ('change-me'). Check .env and backend/.env."
+        )
+
+    s_hash = hash_password(student_pw)
+    t_hash = hash_password(teacher_pw)
+    s_count = db.query(User).filter(User.is_demo.is_(True), User.role == "student").update(
+        {User.password_hash: s_hash, User.token_version: User.token_version + 1}
+    )
+    t_count = db.query(User).filter(User.is_demo.is_(True), User.role == "teacher").update(
+        {User.password_hash: t_hash, User.token_version: User.token_version + 1}
+    )
     record_audit_log(
         db,
         user_id=actor_user.id if actor_user else None,

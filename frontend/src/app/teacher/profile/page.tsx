@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { TeacherShell } from "@/components/TeacherShell";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getStoredUser, setAuthSession } from "@/lib/api";
 
 export default function TeacherProfilePage() {
   const [me, setMe] = useState<any>(null);
@@ -10,6 +10,11 @@ export default function TeacherProfilePage() {
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwMsg, setPwMsg] = useState<string | null>(null);
+  const [pwErr, setPwErr] = useState<string | null>(null);
 
   useEffect(() => {
     apiFetch("/auth/me")
@@ -36,6 +41,31 @@ export default function TeacherProfilePage() {
       setError(err.message || "Unable to update display name");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const changePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pwSaving) return;
+    setPwSaving(true);
+    setPwMsg(null);
+    setPwErr(null);
+    try {
+      const res = await apiFetch<{ access_token: string; message: string }>("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      setAuthSession(res.access_token, me || getStoredUser());
+      setCurrentPassword("");
+      setNewPassword("");
+      setPwMsg(res.message);
+    } catch (err: any) {
+      setPwErr(err.message || "Unable to update password");
+    } finally {
+      setPwSaving(false);
     }
   };
 
@@ -111,6 +141,48 @@ export default function TeacherProfilePage() {
               ))}
             </div>
           </div>
+
+          <form onSubmit={changePassword} className="space-y-3 border-t border-[#1F5563] pt-5 text-xs">
+            <h2 className="font-grotesk text-base font-semibold">Security &amp; Password</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="tch-cur-pw" className="block text-[#B5CBD0]">
+                  Current Password
+                </label>
+                <input
+                  id="tch-cur-pw"
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="mt-1 min-h-[42px] w-full rounded-lg border border-[#1F5563] bg-[#072A33] px-3 text-sm text-[#FBF6E9]"
+                />
+              </div>
+              <div>
+                <label htmlFor="tch-new-pw" className="block text-[#B5CBD0]">
+                  New Password (min 8 chars)
+                </label>
+                <input
+                  id="tch-new-pw"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="mt-1 min-h-[42px] w-full rounded-lg border border-[#1F5563] bg-[#072A33] px-3 text-sm text-[#FBF6E9]"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={pwSaving}
+              className="min-h-[42px] rounded-lg bg-[#F4B223] px-5 font-semibold text-[#072A33] hover:bg-[#f6bf47] disabled:opacity-60"
+            >
+              {pwSaving ? "Updating..." : "Update Password"}
+            </button>
+            {pwMsg && <p className="text-[#F4B223]">{pwMsg}</p>}
+            {pwErr && <p className="text-red-300">{pwErr}</p>}
+          </form>
         </div>
       )}
     </TeacherShell>

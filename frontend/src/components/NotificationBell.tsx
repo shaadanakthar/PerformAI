@@ -34,6 +34,20 @@ export function NotificationBell({ theme = "student" }: { theme?: "student" | "t
 
   useEffect(() => {
     load();
+    const onFocus = () => {
+      load();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        load();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -93,7 +107,11 @@ export function NotificationBell({ theme = "student" }: { theme?: "student" | "t
     <div ref={containerRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          if (next) load();
+        }}
         aria-expanded={open}
         aria-label={`Notifications (${unread} unread)`}
         className={buttonClass}

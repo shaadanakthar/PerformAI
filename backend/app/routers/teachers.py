@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import get_teacher_assigned_subject_ids, require_teacher
+from app.core.security import assert_teacher_assigned_to_subject, get_teacher_assigned_subject_ids, require_teacher
 from app.models.academic import Student, Subject, SubjectEnrolment, User
 from app.models.intelligence import Intervention, Prediction, PredictionExplanation
 from app.models.performance import AssessmentMarks, AttendanceRecord, ExaminationResult
@@ -27,8 +27,8 @@ def get_teacher_dashboard(
     assigned_ids = get_teacher_assigned_subject_ids(db, teacher.id)
 
     assigned_subjects = db.query(Subject).filter(Subject.id.in_(assigned_ids or [-1])).all()
-    if subject_id is not None and subject_id not in assigned_ids:
-        return {"error": "Subject not assigned", "items": [], "kpis": {}}
+    if subject_id is not None:
+        assert_teacher_assigned_to_subject(db, teacher.id, subject_id)
 
     target_subject_ids = [subject_id] if subject_id else assigned_ids
     enrolments = (
@@ -87,6 +87,16 @@ def get_teacher_dashboard(
         ia2 = m.ia2_50 if m and m.ia2_50 is not None else 0.0
         trend_val = round(ia2 - ia1, 1)
 
+        missing_signals = []
+        if att is None:
+            missing_signals.append("Attendance missing")
+        if m is None or m.ia1_50 is None:
+            missing_signals.append("IA1 missing")
+        if m is None or m.ia2_50 is None:
+            missing_signals.append("IA2 missing")
+        if m is None or m.external_raw_100 is None:
+            missing_signals.append("External marks pending")
+
         all_rows.append({
             "student_id": student.id,
             "usn": student.usn,
@@ -101,14 +111,19 @@ def get_teacher_dashboard(
             "confidence_score": pred.confidence_score if pred else 0.5,
             "confidence_label": pred.confidence_label if pred else "Low",
             "data_sufficiency": pred.data_sufficiency if pred else "Partial",
+            "model_version_id": pred.model_version_id if pred else None,
+            "prediction_updated_at": pred.created_at.isoformat() if pred and pred.created_at else None,
+            "missing_signals": missing_signals,
             "top_factor": top_factor.replace("_", " "),
             "recommended_action": pred.recommended_action if pred else "",
             "attendance_pct": att.attendance_percentage if att else 0.0,
             "attendance_status": att.status_label if att else "Unknown",
             "condonation_status": att.condonation_status if att else "none",
+            "attendance_eligible": res.attendance_eligible if res else None,
+            "failure_reason": res.failure_reason if res else ("Pending External" if (m and m.external_raw_100 is None) else None),
             "ia_component_25": m.ia_component_25 if m else 0.0,
             "coursework_total_25": m.coursework_total_25 if m else 0.0,
-            "overall_total_100": m.overall_total_100 if m else 0.0,
+            "overall_total_100": m.overall_total_100 if m else None,
             "trend_delta": trend_val,
             "official_grade": res.official_grade if res else "-",
             "explanations": [
@@ -131,7 +146,7 @@ def get_teacher_dashboard(
     )
     working_cnt = sum(
         1 for iv in interventions
-        if iv.status in ("approved", "in_progress", "completed")
+        if iv.status in ("approved", "acknowledged", "in_progress", "submitted_for_review", "revision_requested", "completed")
         and any(o.outcome_status == "improving" for o in iv.outcomes)
     )
 

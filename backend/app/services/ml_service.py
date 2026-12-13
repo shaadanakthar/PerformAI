@@ -1,6 +1,10 @@
+import hashlib
 import json
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 
+import joblib
 import numpy as np
 import pandas as pd
 import shap
@@ -16,7 +20,7 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.model_selection import GroupKFold, StratifiedKFold, cross_val_predict
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -24,9 +28,11 @@ from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.academic import Student, Subject, SubjectEnrolment
 from app.models.intelligence import ModelVersion, Prediction, PredictionExplanation
 from app.models.performance import AssessmentMarks, AttendanceRecord, ExaminationResult
+from app.services.academic_engine import evaluate_subject_result, is_attendance_eligible
 
 FEATURE_COLUMNS = [
     "attendance_pct",
@@ -76,11 +82,93 @@ PREREQUISITE_GRAPH = {
     "BCS508": {"topics": ["Ecosystems", "Environmental Policy", "E-Waste Management"], "prereqs": ["BICOK207"]},
 }
 
-# Module-level cached models for inference & simulation
 _ACTIVE_PIPELINE: dict[str, Any] = {}
 
 
-def _build_training_dataframe(db: Session) -> pd.DataFrame:
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _db_artifact_dir() -> Path:
+    base = Path(settings.UPLOAD_DIRECTORY).resolve().parent / "storage"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _artifact_file_path(model_version_id: int) -> Path:
+    db_hash = hashlib.blake2b(settings.DATABASE_URL.encode("utf-8"), digest_size=6).hexdigest()
+    return _db_artifact_dir() / f"model_{db_hash}_v{model_version_id}.joblib"
+
+
+def _build_estimator(name: str):
+    if name == "Logistic Regression":
+        return Pipeline([("scaler", StandardScaler()), ("clf", LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42))])
+    if name == "Decision Tree":
+        return DecisionTreeClassifier(max_depth=5, min_samples_leaf=8, class_weight="balanced", random_state=42)
+    if name == "Random Forest":
+        return RandomForestClassifier(n_estimators=120, max_depth=6, min_samples_leaf=5, class_weight="balanced", random_state=42)
+    if name == "K-Nearest Neighbours":
+        return Pipeline([("scaler", StandardScaler()), ("clf", KNeighborsClassifier(n_neighbors=11))])
+    if name == "Support Vector Machine":
+        return Pipeline([("scaler", StandardScaler()), ("clf", CalibratedClassifierCV(SVC(class_weight="balanced", random_state=42), cv=3))])
+    return GradientBoostingClassifier(n_estimators=100, max_depth=3, learning_rate=0.08, random_state=42)
+
+
+def _create_shap_explainer(clf: Any, algorithm_name: str, background_X: pd.DataFrame):
+    if algorithm_name in ("Gradient Boosting", "Random Forest", "Decision Tree"):
+        return shap.TreeExplainer(clf)
+    if algorithm_name == "Logistic Regression" and isinstance(clf, Pipeline):
+        scaler = clf.named_steps["scaler"]
+        linear = clf.named_steps["clf"]
+        return ("linear", scaler, shap.LinearExplainer(linear, scaler.transform(background_X)))
+    summary_bg = shap.kmeans(background_X.values, min(5, max(1, len(background_X))))
+    return ("kernel", shap.KernelExplainer(lambda arr: clf.predict_proba(pd.DataFrame(arr, columns=FEATURE_COLUMNS))[:, 1], summary_bg))
+
+
+def _compute_shap_matrix(explainer: Any, algorithm_name: str, X_df: pd.DataFrame) -> np.ndarray:
+    if isinstance(explainer, tuple) and explainer[0] == "linear":
+        _, scaler, lin_exp = explainer
+        vals = lin_exp.shap_values(scaler.transform(X_df))
+        arr = np.array(vals)
+        return arr if arr.ndim == 2 else arr.reshape(len(X_df), len(FEATURE_COLUMNS))
+    if isinstance(explainer, tuple) and explainer[0] == "kernel":
+        _, kern_exp = explainer
+        vals = kern_exp.shap_values(X_df.values, nsamples=20, silent=True)
+        arr = np.array(vals)
+        return arr if arr.ndim == 2 else arr.reshape(len(X_df), len(FEATURE_COLUMNS))
+
+    shap_values = explainer.shap_values(X_df)
+    if isinstance(shap_values, list):
+        arr = np.array(shap_values[1])
+    else:
+        arr = np.array(shap_values)
+        if arr.ndim == 3:
+            # RandomForest / multi-output SHAP in newer shap versions returns (n, features, 2)
+            arr = arr[:, :, 1]
+    return arr if arr.ndim == 2 else arr.reshape(len(X_df), len(FEATURE_COLUMNS))
+
+
+def _compute_prior_scores_map(db: Session) -> dict[tuple[int, int], float]:
+    enrolments = db.query(SubjectEnrolment).all()
+    marks_map = {m.enrolment_id: m for m in db.query(AssessmentMarks).all()}
+    subjects = {s.id: s for s in db.query(Subject).all()}
+
+    prior_scores: dict[tuple[int, int], float] = {}
+    by_student: dict[int, list[tuple[int, float]]] = {}
+    for e in enrolments:
+        m = marks_map.get(e.id)
+        subj = subjects.get(e.subject_id)
+        if subj and m and m.external_raw_100 is not None and m.overall_total_100 is not None:
+            by_student.setdefault(e.student_id, []).append((subj.semester_id, float(m.overall_total_100)))
+
+    for sid, items in by_student.items():
+        for sem_num in range(1, 9):
+            prev = [score for s_num, score in items if s_num < sem_num]
+            prior_scores[(sid, sem_num)] = float(np.mean(prev)) if prev else 55.0
+    return prior_scores
+
+
+def _build_training_dataframe(db: Session) -> tuple[pd.DataFrame, dict[str, int]]:
     enrolments = db.query(SubjectEnrolment).all()
     att_map = {
         (a.student_id, a.subject_id): a
@@ -93,48 +181,45 @@ def _build_training_dataframe(db: Session) -> pd.DataFrame:
     }
     students = {s.id: s for s in db.query(Student).all()}
     subjects = {s.id: s for s in db.query(Subject).all()}
-
-    # Precompute strictly prior-semester average overall score per student (no future leakage)
-    prior_scores: dict[tuple[int, int], float] = {}
-    by_student: dict[int, list[tuple[int, float]]] = {}
-    for e in enrolments:
-        m = marks_map.get(e.id)
-        subj = subjects[e.subject_id]
-        if m and m.overall_total_100 is not None:
-            by_student.setdefault(e.student_id, []).append((subj.semester_id, float(m.overall_total_100)))
-
-    for sid, items in by_student.items():
-        for sem_num in range(1, 9):
-            prev = [score for s_num, score in items if s_num < sem_num]
-            prior_scores[(sid, sem_num)] = float(np.mean(prev)) if prev else 55.0
+    prior_scores = _compute_prior_scores_map(db)
 
     rows = []
+    skipped_pending_external = 0
+    demo_rows = 0
+    real_rows = 0
+
     for e in enrolments:
-        student = students[e.student_id]
-        subject = subjects[e.subject_id]
+        student = students.get(e.student_id)
+        subject = subjects.get(e.subject_id)
         att = att_map.get((e.student_id, e.subject_id))
         m = marks_map.get(e.id)
         r = res_map.get((e.student_id, e.subject_id, e.attempt_number))
-        if not m or not att:
+        if not student or not subject or not m or not att:
             continue
-        ia1 = float(m.ia1_50 or 0.0)
-        ia2 = float(m.ia2_50 or 0.0)
-        ia_comp = float(m.ia_component_25 or 0.0)
-        cw = float(m.coursework_total_25 or 0.0)
-        att_pct = float(att.attendance_percentage or 0.0)
+        # Never treat pending external exams as 0.0 during supervised model training
+        if m.external_raw_100 is None or m.overall_total_100 is None:
+            skipped_pending_external += 1
+            continue
+
+        ia1 = float(m.ia1_50) if m.ia1_50 is not None else 0.0
+        ia2 = float(m.ia2_50) if m.ia2_50 is not None else 0.0
+        ia_comp = float(m.ia_component_25) if m.ia_component_25 is not None else 0.0
+        cw = float(m.coursework_total_25) if m.coursework_total_25 is not None else 0.0
+        att_pct = float(att.attendance_percentage)
         hist_avg = prior_scores.get((e.student_id, subject.semester_id), 55.0)
-        overall = float(m.overall_total_100 or 0.0)
+        overall = float(m.overall_total_100)
         is_failed = (not r.is_passed) if r else (overall < 40.0)
         at_risk = 1 if (is_failed or att_pct < 75.0 or overall < 50.0) else 0
 
+        if student.is_demo and m.is_demo:
+            demo_rows += 1
+        else:
+            real_rows += 1
+
         rows.append({
             "student_id": student.id,
-            "usn": student.usn,
-            "gender": student.gender,
-            "year": student.current_year,
             "semester": subject.semester_id,
             "subject_id": subject.id,
-            "subject_code": subject.code,
             "attendance_pct": att_pct,
             "ia_component_25": ia_comp,
             "coursework_total_25": cw,
@@ -148,34 +233,131 @@ def _build_training_dataframe(db: Session) -> pd.DataFrame:
             "has_ia2": m.ia2_50 is not None,
             "has_cw": m.coursework_total_25 is not None,
         })
-    return pd.DataFrame(rows)
+
+    provenance = {
+        "completed_rows": len(rows),
+        "skipped_pending_external": skipped_pending_external,
+        "demo_rows": demo_rows,
+        "real_rows": real_rows,
+    }
+    return pd.DataFrame(rows), provenance
 
 
-def train_and_evaluate_models(db: Session, refresh_predictions: bool = True) -> dict[str, Any]:
-    df = _build_training_dataframe(db)
+def _build_prediction_metadata(
+    prob: float,
+    att_pct: Optional[float],
+    ia_comp: float,
+    cw: float,
+    has_ia1: bool,
+    has_ia2: bool,
+    has_cw: bool,
+    has_external: bool,
+    has_att: bool,
+) -> tuple[str, float, str, str, str]:
+    if prob >= 0.65:
+        risk_band = "High"
+    elif prob >= 0.38:
+        risk_band = "Watch"
+    else:
+        risk_band = "On track"
+
+    margin_conf = min(0.98, 0.50 + abs(prob - 0.50) * 0.95)
+    complete_signals = sum([has_att, has_ia1, has_ia2, has_cw])
+    if complete_signals < 3:
+        conf_score = round(min(margin_conf, 0.55), 2)
+        conf_label = "Low"
+        sufficiency = "Partial academic signals (low confidence)"
+    elif not has_external:
+        conf_score = round(margin_conf, 2)
+        conf_label = "High" if margin_conf >= 0.78 else "Moderate"
+        sufficiency = "Pre-exam signals (external exam pending)"
+    elif margin_conf >= 0.78:
+        conf_score = round(margin_conf, 2)
+        conf_label = "High"
+        sufficiency = "Sufficient completed academic signals"
+    else:
+        conf_score = round(margin_conf, 2)
+        conf_label = "Moderate"
+        sufficiency = "Sufficient completed academic signals"
+
+    if (att_pct or 0.0) < 75.0:
+        action = "Review attendance shortage / medical condonation & schedule mentoring"
+    elif ia_comp < 12.5:
+        action = "Propose IA3 recovery preparation & foundational concept tutoring"
+    elif cw < 12.0:
+        action = "Assign structured practice worksheets & assignment catch-up"
+    elif risk_band == "On track":
+        action = "Continue current study plan & offer peer-mentoring enrichment"
+    else:
+        action = "Monitor upcoming quiz & schedule short check-in"
+
+    return risk_band, conf_score, conf_label, sufficiency, action
+
+
+def _save_artifact(mv_id: int, clf: Any, reg: Any, algorithm_name: str, background_df: pd.DataFrame, metrics_payload: dict, calibration_data: list) -> str:
+    path = _artifact_file_path(mv_id)
+    payload = {
+        "model_version_id": mv_id,
+        "algorithm": algorithm_name,
+        "feature_columns": FEATURE_COLUMNS,
+        "clf": clf,
+        "reg": reg,
+        "background_df": background_df,
+        "metrics": metrics_payload,
+        "calibration": calibration_data,
+    }
+    joblib.dump(payload, path)
+    return str(path)
+
+
+def _set_active_cache(mv: ModelVersion, clf: Any, reg: Any, explainer: Any, background_df: pd.DataFrame, metrics_payload: dict, calibration_data: list) -> None:
+    _ACTIVE_PIPELINE.clear()
+    _ACTIVE_PIPELINE.update({
+        "db_url": settings.DATABASE_URL,
+        "clf": clf,
+        "reg": reg,
+        "explainer": explainer,
+        "background_df": background_df,
+        "algorithm": mv.algorithm,
+        "model_version_id": mv.id,
+        "metrics": metrics_payload,
+        "calibration": calibration_data,
+        "is_demo_synthetic": mv.is_demo_synthetic,
+    })
+
+
+def train_and_evaluate_models(
+    db: Session,
+    refresh_predictions: bool = True,
+    *,
+    create_new_version: bool = True,
+) -> dict[str, Any]:
+    df, provenance = _build_training_dataframe(db)
     if len(df) < 20:
         return {"status": "insufficient_data", "rows": len(df)}
 
     X = df[FEATURE_COLUMNS].astype(float)
     y = df["at_risk"].astype(int)
     y_score = df["overall_total_100"].astype(float)
+    groups = df["student_id"].astype(int)
 
-    candidates = {
-        "Logistic Regression": Pipeline([("scaler", StandardScaler()), ("clf", LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42))]),
-        "Decision Tree": DecisionTreeClassifier(max_depth=5, min_samples_leaf=8, class_weight="balanced", random_state=42),
-        "Random Forest": RandomForestClassifier(n_estimators=120, max_depth=6, min_samples_leaf=5, class_weight="balanced", random_state=42),
-        "K-Nearest Neighbours": Pipeline([("scaler", StandardScaler()), ("clf", KNeighborsClassifier(n_neighbors=11))]),
-        "Support Vector Machine": Pipeline([("scaler", StandardScaler()), ("clf", CalibratedClassifierCV(SVC(class_weight="balanced", random_state=42), cv=3))]),
-        "Gradient Boosting": GradientBoostingClassifier(n_estimators=100, max_depth=3, learning_rate=0.08, random_state=42),
-    }
+    candidate_names = [
+        "Logistic Regression",
+        "Decision Tree",
+        "Random Forest",
+        "K-Nearest Neighbours",
+        "Support Vector Machine",
+        "Gradient Boosting",
+    ]
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     comparison = []
-    best_name = None
+    best_name = "Gradient Boosting"
     best_composite = -1.0
     best_probs = None
 
-    for name, model in candidates.items():
+    for name in candidate_names:
+        model = _build_estimator(name)
         probs = cross_val_predict(model, X, y, cv=cv, method="predict_proba")[:, 1]
         preds = (probs >= 0.5).astype(int)
         prec = float(precision_score(y, preds, zero_division=0))
@@ -201,12 +383,28 @@ def train_and_evaluate_models(db: Session, refresh_predictions: bool = True) -> 
             best_name = name
             best_probs = probs
 
+    # Student-level GroupKFold separation (prevents same-student rows across train/test folds)
+    student_level_cv = None
+    unique_students = int(groups.nunique())
+    if unique_students >= 5:
+        gkf = GroupKFold(n_splits=5)
+        g_probs = cross_val_predict(_build_estimator(best_name), X, y, groups=groups, cv=gkf, method="predict_proba")[:, 1]
+        g_preds = (g_probs >= 0.5).astype(int)
+        student_level_cv = {
+            "method": "5-fold GroupKFold by student_id",
+            "unique_students": unique_students,
+            "precision": round(float(precision_score(y, g_preds, zero_division=0)), 4),
+            "recall": round(float(recall_score(y, g_preds, zero_division=0)), 4),
+            "f1_score": round(float(f1_score(y, g_preds, zero_division=0)), 4),
+            "roc_auc": round(float(roc_auc_score(y, g_probs)), 4),
+        }
+
     # Temporal / cross-cohort validation: train on Semesters 1-4, evaluate on Semester 5
     temporal_metrics = None
     train_mask = df["semester"] <= 4
     test_mask = df["semester"] == 5
     if train_mask.sum() >= 30 and test_mask.sum() >= 20:
-        t_model = GradientBoostingClassifier(n_estimators=100, max_depth=3, learning_rate=0.08, random_state=42)
+        t_model = _build_estimator(best_name)
         t_model.fit(X[train_mask], y[train_mask])
         t_probs = t_model.predict_proba(X[test_mask])[:, 1]
         t_preds = (t_probs >= 0.5).astype(int)
@@ -220,18 +418,15 @@ def train_and_evaluate_models(db: Session, refresh_predictions: bool = True) -> 
             "roc_auc": round(float(roc_auc_score(y[test_mask], t_probs)), 4),
         }
 
-    # Fit active tree ensemble for SHAP TreeExplainer + score regressor
-    clf = GradientBoostingClassifier(n_estimators=100, max_depth=3, learning_rate=0.08, random_state=42)
+    # Fit the actual winning classifier + score regressor and matching SHAP explainer
+    clf = _build_estimator(best_name)
     clf.fit(X, y)
     reg = RandomForestRegressor(n_estimators=100, max_depth=6, random_state=42)
     reg.fit(X, y_score)
 
-    explainer = shap.TreeExplainer(clf)
-    shap_values = explainer.shap_values(X)
-    if isinstance(shap_values, list):
-        shap_matrix = np.array(shap_values[1])
-    else:
-        shap_matrix = np.array(shap_values)
+    background_df = X.sample(n=min(120, len(X)), random_state=42).copy()
+    explainer = _create_shap_explainer(clf, best_name, background_df)
+    shap_matrix = _compute_shap_matrix(explainer, best_name, X) if refresh_predictions else None
 
     prob_true, prob_pred = calibration_curve(y, best_probs, n_bins=5, strategy="quantile")
     calibration_data = [
@@ -239,6 +434,7 @@ def train_and_evaluate_models(db: Session, refresh_predictions: bool = True) -> 
         for pp, pt in zip(prob_pred, prob_true)
     ]
 
+    is_demo_only = provenance["real_rows"] == 0
     best_entry = next(c for c in comparison if c["algorithm"] == best_name)
     metrics_payload = {
         "selected_algorithm": best_name,
@@ -248,35 +444,47 @@ def train_and_evaluate_models(db: Session, refresh_predictions: bool = True) -> 
             "negative_on_track_count": int((1 - y).sum()),
             "at_risk_rate": round(float(y.mean()), 4),
         },
+        "dataset_provenance": provenance,
         "models": comparison,
+        "student_level_cv": student_level_cv,
         "temporal_validation": temporal_metrics,
         "limitations": (
-            "Trained exclusively on PerformAI's fictional demo cohort (750 synthetic subject enrolments). "
-            "Not validated on historical real-world AJIET outcomes. Correlation in SHAP attributions does not imply causation."
+            f"Trained on {provenance['demo_rows']} fictional demo rows and {provenance['real_rows']} institutional rows "
+            f"(excluding {provenance['skipped_pending_external']} rows with pending external marks). "
+            "Synthetic metrics do not represent validated real-world AJIET outcomes; SHAP attributions are correlational, not causal."
         ),
     }
 
-    # Deactivate old versions and persist new ModelVersion
-    db.query(ModelVersion).update({ModelVersion.is_active: False})
-    mv = ModelVersion(
-        name="PerformAI-EarlyWarning-v1",
-        algorithm=best_name,
-        training_dataset_info=f"Synthetic AJIET AIML demo cohort ({len(df)} enrolment rows across Years 1–3)",
-        metrics_json=json.dumps(metrics_payload),
-        confusion_matrix_json=json.dumps(best_entry["confusion_matrix"]),
-        calibration_json=json.dumps(calibration_data),
-        is_demo_synthetic=True,
-        is_active=True,
-    )
-    db.add(mv)
-    db.flush()
+    existing_active = db.query(ModelVersion).filter(ModelVersion.is_active.is_(True)).order_by(ModelVersion.id.desc()).first()
+    if create_new_version or not existing_active:
+        db.query(ModelVersion).update({ModelVersion.is_active: False})
+        mv = ModelVersion(
+            name="PerformAI-EarlyWarning-v1",
+            algorithm=best_name,
+            training_dataset_info=(
+                f"Demo ({provenance['demo_rows']} rows) + Institutional ({provenance['real_rows']} rows)"
+                if provenance["real_rows"] > 0
+                else f"Synthetic AJIET AIML demo cohort ({len(df)} completed enrolment rows)"
+            ),
+            metrics_json=json.dumps(metrics_payload),
+            confusion_matrix_json=json.dumps(best_entry["confusion_matrix"]),
+            calibration_json=json.dumps(calibration_data),
+            is_demo_synthetic=is_demo_only,
+            is_active=True,
+        )
+        db.add(mv)
+        db.flush()
+    else:
+        mv = existing_active
+        mv.algorithm = best_name
+        mv.metrics_json = json.dumps(metrics_payload)
+        mv.confusion_matrix_json = json.dumps(best_entry["confusion_matrix"])
+        mv.calibration_json = json.dumps(calibration_data)
+        mv.is_demo_synthetic = is_demo_only
+        db.flush()
 
-    _ACTIVE_PIPELINE["clf"] = clf
-    _ACTIVE_PIPELINE["reg"] = reg
-    _ACTIVE_PIPELINE["explainer"] = explainer
-    _ACTIVE_PIPELINE["model_version_id"] = mv.id
-    _ACTIVE_PIPELINE["metrics"] = metrics_payload
-    _ACTIVE_PIPELINE["calibration"] = calibration_data
+    mv.artifact_path = _save_artifact(mv.id, clf, reg, best_name, background_df, metrics_payload, calibration_data)
+    _set_active_cache(mv, clf, reg, explainer, background_df, metrics_payload, calibration_data)
 
     if refresh_predictions:
         db.query(PredictionExplanation).delete()
@@ -289,40 +497,17 @@ def train_and_evaluate_models(db: Session, refresh_predictions: bool = True) -> 
         for idx, row in df.iterrows():
             prob = float(probs_live[idx])
             pred_score = round(float(score_live[idx]), 2)
-            if prob >= 0.65:
-                risk_band = "High"
-            elif prob >= 0.38:
-                risk_band = "Watch"
-            else:
-                risk_band = "On track"
-
-            # Confidence from margin away from 0.50 and data completeness
-            margin_conf = min(0.98, 0.50 + abs(prob - 0.50) * 0.95)
-            complete_signals = sum([bool(row["has_ia1"]), bool(row["has_ia2"]), bool(row["has_cw"])])
-            if complete_signals < 2:
-                conf_score = round(min(margin_conf, 0.55), 2)
-                conf_label = "Low"
-                sufficiency = "Partial assessment data (low confidence)"
-            elif margin_conf >= 0.78:
-                conf_score = round(margin_conf, 2)
-                conf_label = "High"
-                sufficiency = "Sufficient pre-exam signals"
-            else:
-                conf_score = round(margin_conf, 2)
-                conf_label = "Moderate"
-                sufficiency = "Sufficient pre-exam signals"
-
-            # Recommended human-reviewed action
-            if row["attendance_pct"] < 75:
-                action = "Review attendance shortage / medical condonation & schedule mentoring"
-            elif row["ia_component_25"] < 12.5:
-                action = "Propose IA3 recovery preparation & foundational concept tutoring"
-            elif row["coursework_total_25"] < 12.0:
-                action = "Assign structured practice worksheets & assignment catch-up"
-            elif risk_band == "On track":
-                action = "Continue current study plan & offer peer-mentoring enrichment"
-            else:
-                action = "Monitor upcoming quiz & schedule short check-in"
+            risk_band, conf_score, conf_label, sufficiency, action = _build_prediction_metadata(
+                prob=prob,
+                att_pct=float(row["attendance_pct"]),
+                ia_comp=float(row["ia_component_25"]),
+                cw=float(row["coursework_total_25"]),
+                has_ia1=bool(row["has_ia1"]),
+                has_ia2=bool(row["has_ia2"]),
+                has_cw=bool(row["has_cw"]),
+                has_external=True,
+                has_att=True,
+            )
 
             pred = Prediction(
                 student_id=int(row["student_id"]),
@@ -368,8 +553,184 @@ def train_and_evaluate_models(db: Session, refresh_predictions: bool = True) -> 
 
 
 def _ensure_models_loaded(db: Session) -> None:
+    if _ACTIVE_PIPELINE.get("db_url") == settings.DATABASE_URL and "clf" in _ACTIVE_PIPELINE:
+        return
+
+    mv = db.query(ModelVersion).filter(ModelVersion.is_active.is_(True)).order_by(ModelVersion.id.desc()).first()
+    if mv and mv.artifact_path:
+        art_path = Path(mv.artifact_path)
+        if art_path.exists():
+            try:
+                loaded = joblib.load(art_path)
+                if (
+                    isinstance(loaded, dict)
+                    and loaded.get("feature_columns") == FEATURE_COLUMNS
+                    and "clf" in loaded
+                    and "reg" in loaded
+                ):
+                    background_df = loaded["background_df"]
+                    algo = loaded.get("algorithm") or mv.algorithm
+                    explainer = _create_shap_explainer(loaded["clf"], algo, background_df)
+                    _set_active_cache(
+                        mv,
+                        loaded["clf"],
+                        loaded["reg"],
+                        explainer,
+                        background_df,
+                        loaded.get("metrics") or json.loads(mv.metrics_json),
+                        loaded.get("calibration") or (json.loads(mv.calibration_json) if mv.calibration_json else []),
+                    )
+                    return
+            except Exception:
+                # Corrupted or incompatible artifact: rebuild cleanly on the same version or new version
+                pass
+
+    # Reuse existing active ModelVersion row if present so startup never duplicates ModelVersion
+    train_and_evaluate_models(db, refresh_predictions=False, create_new_version=(mv is None))
+
+
+def refresh_student_prediction(db: Session, student_id: int, subject_id: int) -> Optional[Prediction]:
+    """
+    Recompute a single student-subject prediction and SHAP explanation after
+    marks, attendance, or subject-config updates without retraining the model.
+    """
+    _ensure_models_loaded(db)
     if "clf" not in _ACTIVE_PIPELINE:
-        train_and_evaluate_models(db, refresh_predictions=False)
+        return None
+
+    enrol = (
+        db.query(SubjectEnrolment)
+        .filter(SubjectEnrolment.student_id == student_id, SubjectEnrolment.subject_id == subject_id)
+        .order_by(SubjectEnrolment.attempt_number.desc())
+        .first()
+    )
+    subject = db.get(Subject, subject_id)
+    if not enrol or not subject:
+        return None
+
+    att = (
+        db.query(AttendanceRecord)
+        .filter(
+            AttendanceRecord.student_id == student_id,
+            AttendanceRecord.subject_id == subject_id,
+            AttendanceRecord.session_id.is_(None),
+        )
+        .first()
+    )
+    marks = db.query(AssessmentMarks).filter(AssessmentMarks.enrolment_id == enrol.id).first()
+
+    # Prior semester average strictly < current subject semester (no future leakage)
+    prior_vals = []
+    other_enrols = (
+        db.query(AssessmentMarks, Subject)
+        .join(Subject, AssessmentMarks.subject_id == Subject.id)
+        .filter(
+            AssessmentMarks.student_id == student_id,
+            Subject.semester_id < subject.semester_id,
+            AssessmentMarks.external_raw_100.isnot(None),
+            AssessmentMarks.overall_total_100.isnot(None),
+        )
+        .all()
+    )
+    for m_other, _ in other_enrols:
+        prior_vals.append(float(m_other.overall_total_100))
+    hist_avg = float(np.mean(prior_vals)) if prior_vals else 55.0
+
+    att_pct = float(att.attendance_percentage) if att else 0.0
+    ia1 = float(marks.ia1_50) if (marks and marks.ia1_50 is not None) else 0.0
+    ia2 = float(marks.ia2_50) if (marks and marks.ia2_50 is not None) else 0.0
+    ia_comp = float(marks.ia_component_25) if (marks and marks.ia_component_25 is not None) else 0.0
+    cw = float(marks.coursework_total_25) if (marks and marks.coursework_total_25 is not None) else 0.0
+
+    vec = pd.DataFrame([{
+        "attendance_pct": att_pct,
+        "ia_component_25": ia_comp,
+        "coursework_total_25": cw,
+        "ia_trend": round(ia2 - ia1, 2),
+        "historical_avg_score": round(hist_avg, 2),
+        "is_lab": 1.0 if subject.is_lab else 0.0,
+        "is_non_credit": 1.0 if subject.is_non_credit else 0.0,
+    }])[FEATURE_COLUMNS]
+
+    prob = float(_ACTIVE_PIPELINE["clf"].predict_proba(vec)[0, 1])
+    pred_score = round(float(np.clip(_ACTIVE_PIPELINE["reg"].predict(vec)[0], 0.0, 100.0)), 2)
+    shap_arr = _compute_shap_matrix(_ACTIVE_PIPELINE["explainer"], _ACTIVE_PIPELINE["algorithm"], vec)[0]
+
+    risk_band, conf_score, conf_label, sufficiency, action = _build_prediction_metadata(
+        prob=prob,
+        att_pct=att_pct,
+        ia_comp=ia_comp,
+        cw=cw,
+        has_ia1=bool(marks and marks.ia1_50 is not None),
+        has_ia2=bool(marks and marks.ia2_50 is not None),
+        has_cw=bool(marks and marks.coursework_total_25 is not None),
+        has_external=bool(marks and marks.external_raw_100 is not None),
+        has_att=att is not None,
+    )
+
+    pred = (
+        db.query(Prediction)
+        .filter(
+            Prediction.student_id == student_id,
+            Prediction.subject_id == subject_id,
+            Prediction.is_simulation.is_(False),
+        )
+        .first()
+    )
+    mv_id = int(_ACTIVE_PIPELINE["model_version_id"])
+    now = _utcnow()
+    if not pred:
+        pred = Prediction(
+            student_id=student_id,
+            subject_id=subject_id,
+            model_version_id=mv_id,
+            risk_band=risk_band,
+            risk_probability=round(prob, 4),
+            predicted_final_score=pred_score,
+            confidence_score=conf_score,
+            confidence_label=conf_label,
+            data_sufficiency=sufficiency,
+            recommended_action=action,
+            is_simulation=False,
+            created_at=now,
+        )
+        db.add(pred)
+        db.flush()
+    else:
+        pred.model_version_id = mv_id
+        pred.risk_band = risk_band
+        pred.risk_probability = round(prob, 4)
+        pred.predicted_final_score = pred_score
+        pred.confidence_score = conf_score
+        pred.confidence_label = conf_label
+        pred.data_sufficiency = sufficiency
+        pred.recommended_action = action
+        pred.created_at = now
+        db.query(PredictionExplanation).filter(PredictionExplanation.prediction_id == pred.id).delete()
+        db.flush()
+
+    ranked = sorted(
+        zip(FEATURE_COLUMNS, shap_arr),
+        key=lambda item: abs(float(item[1])),
+        reverse=True,
+    )
+    for feat_name, s_val in ranked[:5]:
+        s_float = round(float(s_val), 4)
+        f_val = round(float(vec.iloc[0][feat_name]), 2)
+        direction = "increases_risk" if s_float > 0 else "reduces_risk"
+        verb = "increases" if s_float > 0 else "lowers"
+        plain = f"{FEATURE_LABELS[feat_name]} ({f_val}) {verb} predicted risk (SHAP {s_float:+.3f}; correlational, not causal)."
+        db.add(
+            PredictionExplanation(
+                prediction_id=pred.id,
+                feature_name=feat_name,
+                feature_value=f_val,
+                shap_contribution=s_float,
+                direction=direction,
+                plain_english=plain,
+            )
+        )
+    return pred
 
 
 def simulate_what_if(
@@ -396,8 +757,7 @@ def simulate_what_if(
 
     prob = float(_ACTIVE_PIPELINE["clf"].predict_proba(vec)[0, 1])
     pred_score = round(float(np.clip(_ACTIVE_PIPELINE["reg"].predict(vec)[0], 0.0, 100.0)), 2)
-    shap_vals = _ACTIVE_PIPELINE["explainer"].shap_values(vec)
-    arr = np.array(shap_vals[1][0] if isinstance(shap_vals, list) else shap_vals[0])
+    arr = _compute_shap_matrix(_ACTIVE_PIPELINE["explainer"], _ACTIVE_PIPELINE["algorithm"], vec)[0]
 
     risk_band = "High" if prob >= 0.65 else "Watch" if prob >= 0.38 else "On track"
     explanations = [
@@ -410,12 +770,32 @@ def simulate_what_if(
         for f, v in sorted(zip(FEATURE_COLUMNS, arr), key=lambda x: abs(x[1]), reverse=True)
     ]
 
+    # Combine ML estimate with deterministic VTU/AJIET academic eligibility engine checks (read-only)
+    att_ok_direct = is_attendance_eligible(attendance_pct, "none")
+    att_ok_condoned = is_attendance_eligible(attendance_pct, "approved")
+    hypothetical_external_raw = round(max(0.0, min(100.0, (pred_score - ia_component_25 - coursework_total_25) * 2.0)), 1)
+    rule_eval = evaluate_subject_result(
+        ia_component_25=ia_component_25,
+        coursework_total_25=coursework_total_25,
+        external_raw_100=hypothetical_external_raw,
+        attendance_eligible=att_ok_direct,
+        is_lab=bool(is_lab),
+    )
+
     return {
         "is_simulation": True,
-        "disclaimer": "Hypothetical Academic Digital Twin simulation using demo-trained model. Estimates are not guaranteed exam outcomes.",
+        "model_version_id": _ACTIVE_PIPELINE.get("model_version_id"),
+        "algorithm": _ACTIVE_PIPELINE.get("algorithm"),
+        "disclaimer": "Hypothetical Academic Digital Twin simulation using stored model weights. Does not modify permanent student records.",
         "risk_band": risk_band,
         "risk_probability": round(prob, 4),
         "predicted_final_score": pred_score,
+        "academic_rule_check": {
+            "attendance_eligible_direct": att_ok_direct,
+            "attendance_eligible_with_condonation": att_ok_condoned,
+            "simulated_external_needed_to_pass": 35.0,
+            "projected_grade_at_estimated_score": rule_eval.official_grade,
+        },
         "explanations": explanations,
     }
 
@@ -424,18 +804,18 @@ def predict_batch_rows(db: Session, rows: list[dict[str, Any]]) -> list[dict[str
     _ensure_models_loaded(db)
     results = []
     for idx, r in enumerate(rows):
-        ia1 = float(r.get("ia1_50") or 25.0)
-        ia2 = float(r.get("ia2_50") or 25.0)
+        ia1 = float(r.get("ia1_50") if r.get("ia1_50") is not None else 25.0)
+        ia2 = float(r.get("ia2_50") if r.get("ia2_50") is not None else 25.0)
         ia_comp = float(r.get("ia_component_25") if r.get("ia_component_25") is not None else ((ia1 + ia2) / 4.0))
-        cw = float(r.get("coursework_total_25") or 12.0)
-        att = float(r.get("attendance_pct") or 80.0)
+        cw = float(r.get("coursework_total_25") if r.get("coursework_total_25") is not None else 12.0)
+        att = float(r.get("attendance_pct") if r.get("attendance_pct") is not None else 80.0)
         sim = simulate_what_if(
             db,
             attendance_pct=att,
             ia_component_25=ia_comp,
             coursework_total_25=cw,
             ia_trend=ia2 - ia1,
-            historical_avg_score=float(r.get("historical_avg_score") or 55.0),
+            historical_avg_score=float(r.get("historical_avg_score") if r.get("historical_avg_score") is not None else 55.0),
             is_lab=float(r.get("is_lab") or 0.0),
             is_non_credit=float(r.get("is_non_credit") or 0.0),
         )

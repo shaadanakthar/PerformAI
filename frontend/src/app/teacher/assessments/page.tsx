@@ -104,7 +104,7 @@ export default function TeacherAssessmentsPage() {
     try {
       const res = await apiFetch("/marks", { method: "POST", body: JSON.stringify(payload) });
       setStatusMsg(
-        `Saved ${editing.usn} (${res.workflow_state}, v${res.version}): IA ${res.ia_component_25}/25 + CW ${res.coursework_total_25}/25 → Total ${res.overall_total_100}/100 (${res.official_grade}).`
+        `Saved ${editing.usn} (${res.workflow_state}, v${res.version}): IA ${res.ia_component_25}/25 + CW ${res.coursework_total_25}/25 → ${res.overall_total_100 !== null ? `Total ${res.overall_total_100}/100` : "External Pending"} (${res.official_grade}).`
       );
       setEditing(null);
       loadRoster();
@@ -351,10 +351,10 @@ export default function TeacherAssessmentsPage() {
                       {st.coursework_total_25}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums">
-                      {st.external_raw_100}
+                      {st.external_raw_100 ?? "Pending"}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#F4B223]">
-                      {st.overall_total_100} ({st.official_grade})
+                      {st.overall_total_100 ?? "Pending"} ({st.official_grade})
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 capitalize text-[#B5CBD0]">
                       {st.workflow_state} (v{st.version})

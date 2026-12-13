@@ -10,9 +10,16 @@ from app.core.security import (
     require_teacher,
 )
 from app.models.academic import Semester, Subject, SubjectEnrolment, Teacher, TeacherSubjectAssignment, User
-from app.models.performance import AcademicSummary, AssessmentMarks, AttendanceRecord, ExaminationResult
+from app.models.performance import (
+    AcademicSummary,
+    AssessmentMarks,
+    AssessmentTemplate,
+    AttendanceRecord,
+    ExaminationResult,
+)
 from app.schemas.common import SubjectCreditConfigRequest
-from app.services.summary_service import recalculate_student_summaries
+from app.services.ml_service import refresh_student_prediction
+from app.services.summary_service import recalculate_student_summaries, sync_subject_examination_result
 
 router = APIRouter(tags=["Subjects & Semesters"])
 
@@ -145,11 +152,57 @@ def update_subject_config(
     if not subj:
         raise HTTPException(status_code=404, detail="Subject not found")
 
-    prev = {"credits": subj.credits, "is_non_credit": subj.is_non_credit}
+    prev = {
+        "credits": subj.credits,
+        "is_non_credit": subj.is_non_credit,
+        "external_min_pass_raw": subj.assessment_template.external_min_pass_raw if subj.assessment_template else 35.0,
+    }
     subj.is_non_credit = payload.is_non_credit
     if payload.credits is not None:
         subj.credits = payload.credits
         subj.credits_configured = True
+
+    if payload.external_min_pass_raw is not None:
+        override_name = f"Subject Override: {subj.code}"
+        override_tpl = (
+            db.query(AssessmentTemplate)
+            .filter(AssessmentTemplate.name == override_name)
+            .first()
+        )
+        base_tpl = subj.assessment_template
+        if not override_tpl:
+            override_tpl = AssessmentTemplate(
+                name=override_name,
+                coursework_type=base_tpl.coursework_type if base_tpl else ("lab" if subj.is_lab else "theory"),
+                ia_max_raw=base_tpl.ia_max_raw if base_tpl else 50.0,
+                ia_converted_max=base_tpl.ia_converted_max if base_tpl else 25.0,
+                ia3_recovery_min_pass=base_tpl.ia3_recovery_min_pass if base_tpl else 19.0,
+                ia3_eligibility_threshold=base_tpl.ia3_eligibility_threshold if base_tpl else None,
+                comp1_name=base_tpl.comp1_name if base_tpl else "Assignment 1",
+                comp1_max=base_tpl.comp1_max if base_tpl else 8.0,
+                comp2_name=base_tpl.comp2_name if base_tpl else "Assignment 2",
+                comp2_max=base_tpl.comp2_max if base_tpl else 8.0,
+                comp3_name=base_tpl.comp3_name if base_tpl else "Quiz",
+                comp3_max=base_tpl.comp3_max if base_tpl else 9.0,
+                external_max_raw=base_tpl.external_max_raw if base_tpl else 100.0,
+                external_converted_max=base_tpl.external_converted_max if base_tpl else 50.0,
+                external_min_pass_raw=payload.external_min_pass_raw,
+                aggregate_min_pass=base_tpl.aggregate_min_pass if base_tpl else 40.0,
+            )
+            db.add(override_tpl)
+            db.flush()
+        else:
+            override_tpl.external_min_pass_raw = payload.external_min_pass_raw
+        subj.assessment_template_id = override_tpl.id
+        subj.assessment_template = override_tpl
+        db.flush()
+        db.refresh(subj)
+
+    ext_min_now = (
+        subj.assessment_template.external_min_pass_raw
+        if subj.assessment_template
+        else 35.0
+    )
 
     record_audit_log(
         db,
@@ -160,17 +213,51 @@ def update_subject_config(
         entity_type="subject",
         entity_id=subj.code,
         previous_value=prev,
-        new_value={"credits": subj.credits, "is_non_credit": subj.is_non_credit},
+        new_value={
+            "credits": subj.credits,
+            "is_non_credit": subj.is_non_credit,
+            "external_min_pass_raw": ext_min_now,
+        },
     )
     db.flush()
 
-    # Recompute SGPA/CGPA across all semesters for affected students when credits change
+    if payload.external_min_pass_raw is not None:
+        subj_enrolments = (
+            db.query(SubjectEnrolment)
+            .filter(SubjectEnrolment.subject_id == subj.id)
+            .all()
+        )
+        for enrol in subj_enrolments:
+            marks = db.query(AssessmentMarks).filter(AssessmentMarks.enrolment_id == enrol.id).first()
+            if marks and marks.external_raw_100 is not None:
+                sync_subject_examination_result(
+                    db,
+                    student_id=enrol.student_id,
+                    subject=subj,
+                    enrolment=enrol,
+                    marks=marks,
+                )
+
+    # Recompute SGPA/CGPA and affected predictions when credits or pass thresholds change
     enrol_students = {
         r[0]
         for r in db.query(SubjectEnrolment.student_id).filter(SubjectEnrolment.semester_id == subj.semester_id).all()
     }
     for sid in enrol_students:
         recalculate_student_summaries(db, sid)
+    if payload.external_min_pass_raw is not None or prev["is_non_credit"] != subj.is_non_credit:
+        for sid in {
+            r[0]
+            for r in db.query(SubjectEnrolment.student_id).filter(SubjectEnrolment.subject_id == subj.id).all()
+        }:
+            refresh_student_prediction(db, sid, subj.id)
 
     db.commit()
-    return {"id": subj.id, "code": subj.code, "credits": subj.credits, "credits_configured": subj.credits_configured, "is_non_credit": subj.is_non_credit}
+    return {
+        "id": subj.id,
+        "code": subj.code,
+        "credits": subj.credits,
+        "credits_configured": subj.credits_configured,
+        "is_non_credit": subj.is_non_credit,
+        "external_min_pass_raw": ext_min_now,
+    }

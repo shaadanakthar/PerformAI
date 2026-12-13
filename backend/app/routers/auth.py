@@ -1,12 +1,14 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit_log
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_access_token, get_current_user, verify_password
+from app.core.security import create_access_token, get_current_user, hash_password, require_dev_operator, verify_password
 from app.models.academic import Student, Subject, Teacher, TeacherSubjectAssignment, User
-from app.schemas.common import LoginRequest
+from app.schemas.common import LoginRequest, PasswordChangeRequest
 from app.services.seed_service import reset_demo_credentials
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -87,13 +89,40 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-    if payload.role and user.role != payload.role:
+    selected_role = payload.role.strip().lower() if payload.role else None
+    if selected_role is not None and selected_role not in ("student", "teacher"):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"This account belongs to the '{user.role}' role, not '{payload.role}'.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid role selected. Choose student or teacher.",
         )
 
-    token = create_access_token(user.id, user.username, user.role)
+    if selected_role and user.role != selected_role:
+        record_audit_log(
+            db,
+            user_id=user.id,
+            username=user.username,
+            role=user.role,
+            action="login_role_mismatch",
+            entity_type="auth",
+            new_value={"selected_role": selected_role, "account_role": user.role},
+            source="api",
+        )
+        db.commit()
+        if user.role == "teacher":
+            detail = "This account is registered as a teacher. Please choose Teacher to continue."
+        else:
+            detail = "This account is registered as a student. Please choose Student to continue."
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
+        )
+
+    token = create_access_token(
+        user.id,
+        user.username,
+        user.role,
+        token_version=int(user.token_version or 1),
+    )
     record_audit_log(
         db,
         user_id=user.id,
@@ -112,9 +141,73 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
     return _build_user_payload(db, current_user)
 
 
+@router.post("/change-password")
+def change_password(
+    payload: PasswordChangeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect.",
+        )
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must differ from current password.",
+        )
+
+    now = datetime.now(timezone.utc)
+    current_user.password_hash = hash_password(payload.new_password)
+    current_user.token_version = int(current_user.token_version or 1) + 1
+    current_user.password_changed_at = now
+    new_token = create_access_token(
+        current_user.id,
+        current_user.username,
+        current_user.role,
+        token_version=current_user.token_version,
+    )
+    record_audit_log(
+        db,
+        user_id=current_user.id,
+        username=current_user.username,
+        role=current_user.role,
+        action="change_password",
+        entity_type="auth",
+        new_value={"token_version": current_user.token_version},
+        source="api",
+    )
+    db.commit()
+    return {
+        "message": "Password updated and prior sessions invalidated.",
+        "access_token": new_token,
+        "token_type": "bearer",
+    }
+
+
+@router.post("/logout")
+def logout_session(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    current_user.token_version = int(current_user.token_version or 1) + 1
+    record_audit_log(
+        db,
+        user_id=current_user.id,
+        username=current_user.username,
+        role=current_user.role,
+        action="logout",
+        entity_type="auth",
+        source="api",
+    )
+    db.commit()
+    return {"logged_out": True}
+
+
 @router.get("/demo-accounts")
 def list_demo_accounts(db: Session = Depends(get_db)):
-    if not settings.DEMO_MODE_ENABLED:
+    if settings.APP_ENV.strip().lower() != "development" or not settings.DEMO_MODE_ENABLED:
         return {"enabled": False, "students": [], "teachers": []}
 
     students = []
@@ -159,14 +252,15 @@ def list_demo_accounts(db: Session = Depends(get_db)):
     }
 
 
-@router.post("/demo-reset")
+@router.post("/demo-reset", dependencies=[Depends(require_dev_operator)])
 def reset_demo(db: Session = Depends(get_db)):
-    if not settings.DEMO_MODE_ENABLED:
+    if settings.APP_ENV.strip().lower() != "development" or not settings.DEMO_MODE_ENABLED:
         raise HTTPException(status_code=403, detail="Demo mode is disabled")
-    res = reset_demo_credentials(db)
+    try:
+        res = reset_demo_credentials(db)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
-        "message": "Demo student and teacher passwords reset to temporary defaults.",
-        "student_default_password": settings.DEMO_DEFAULT_STUDENT_PASS,
-        "teacher_default_password": settings.DEMO_DEFAULT_TEACHER_PASS,
+        "message": "Demo student and teacher passwords reset to configured defaults.",
         **res,
     }

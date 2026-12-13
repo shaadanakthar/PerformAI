@@ -14,6 +14,7 @@ PerformAI is a full-stack academic intelligence platform built for the **Departm
 - [Database Schema](docs/DATABASE_SCHEMA.md)
 - [Phased Development Plan](docs/DEVELOPMENT_PLAN.md)
 - [Pending Configuration & Ambiguous Rules](docs/PENDING_CONFIGURATIONS.md)
+- [Security & Environment Guide](docs/SECURITY.md)
 
 ---
 
@@ -21,9 +22,12 @@ PerformAI is a full-stack academic intelligence platform built for the **Departm
 
 ### 1. Environment Variables
 Copy `.env.example` to `.env` in `performai/` (and optionally `frontend/.env.local`):
+- `APP_ENV` (`development` locally; `production` requires strong non-default secrets)
 - `DATABASE_URL` (defaults to SQLite `sqlite:///./performai.db`; PostgreSQL-ready)
-- `SECRET_KEY`
+- `SECRET_KEY` (`>= 32` random characters required when `APP_ENV != development`)
+- `DEV_OPERATOR_TOKEN` / `OPERATOR_API_TOKEN` (protects dev demo reset and global settings/audit/account imports; never put in frontend env vars)
 - `GEMINI_API_KEY` (if omitted, AI endpoints display a clear configuration notice and return grounded deterministic context fallbacks)
+- `GEMINI_MODEL` (defaults to `gemini-3.5-flash-lite` on the Gemini Developer API)
 - `NEXT_PUBLIC_API_URL=http://localhost:8000`
 
 ### 2. Backend + Database + ML Services (FastAPI)

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -36,13 +36,20 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, username: str, role: str, expires_minutes: Optional[int] = None) -> str:
+def create_access_token(
+    user_id: int,
+    username: str,
+    role: str,
+    expires_minutes: Optional[int] = None,
+    token_version: int = 1,
+) -> str:
     now = datetime.now(timezone.utc)
     expire = now + timedelta(minutes=expires_minutes or settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": str(user_id),
         "username": username,
         "role": role,
+        "ver": int(token_version or 1),
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }
@@ -72,6 +79,14 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found or inactive")
+    expected_ver = int(getattr(user, "token_version", 1) or 1)
+    token_ver = int(payload.get("ver", 1))
+    if token_ver != expected_ver:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been invalidated. Please sign in again.")
+    if getattr(user, "password_changed_at", None) is not None and payload.get("iat") is not None:
+        changed_ts = int(user.password_changed_at.timestamp())
+        if int(payload["iat"]) < changed_ts:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session invalidated after password update.")
     return user
 
 
@@ -132,3 +147,56 @@ def assert_student_self_or_assigned_teacher(db: Session, current_user, student_i
             )
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized role")
+
+
+def get_active_operator_token() -> str:
+    env_name = (settings.APP_ENV or "development").strip().lower()
+    configured = (settings.OPERATOR_API_TOKEN or "").strip()
+    if configured:
+        return configured
+    if env_name == "development":
+        return (settings.DEV_OPERATOR_TOKEN or "").strip()
+    return ""
+
+
+def is_valid_operator_token(candidate: Optional[str]) -> bool:
+    expected = get_active_operator_token()
+    if not expected or not candidate:
+        return False
+    return hmac.compare_digest(candidate.strip(), expected)
+
+
+def require_dev_operator(
+    x_dev_operator_token: Optional[str] = Header(default=None, alias="X-Dev-Operator-Token"),
+):
+    env_name = (settings.APP_ENV or "development").strip().lower()
+    if env_name != "development" or not settings.DEMO_MODE_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo operations are disabled outside local development mode.",
+        )
+    expected = (settings.DEV_OPERATOR_TOKEN or "").strip()
+    if not x_dev_operator_token or not expected:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Development operator authorization required.",
+        )
+    if not hmac.compare_digest(x_dev_operator_token.strip(), expected):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid development operator authorization.",
+        )
+
+
+def assert_operator_authorized(
+    x_operator_token: Optional[str],
+    x_dev_operator_token: Optional[str] = None,
+) -> None:
+    candidate = x_operator_token or (
+        x_dev_operator_token if (settings.APP_ENV or "").strip().lower() == "development" else None
+    )
+    if not is_valid_operator_token(candidate):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operator authorization required for this global operation.",
+        )

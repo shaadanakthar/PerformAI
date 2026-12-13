@@ -83,14 +83,18 @@ class StudyPlanTask(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     study_plan_id = Column(Integer, ForeignKey("study_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    intervention_id = Column(Integer, ForeignKey("interventions.id", ondelete="CASCADE"), nullable=True, index=True)
     subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True)
     title = Column(String(200), nullable=False)
-    task_type = Column(String(32), default="revision", nullable=False)  # study_session | revision | quiz | practice
+    description = Column(Text, nullable=True)
+    task_type = Column(String(32), default="revision", nullable=False)  # study_session | revision | quiz | practice | intervention
     duration_minutes = Column(Integer, default=30, nullable=False)
+    due_date = Column(Date, nullable=True)
     is_completed = Column(Boolean, default=False, nullable=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
 
     study_plan = relationship("StudyPlan", back_populates="tasks")
+    intervention = relationship("Intervention", back_populates="tasks")
 
 
 class Quiz(Base):
@@ -125,15 +129,50 @@ class Intervention(Base):
     subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False, index=True)
     teacher_id = Column(Integer, ForeignKey("teachers.id"), nullable=False, index=True)
     intervention_type = Column(String(64), nullable=False)
+    priority = Column(String(24), default="medium", nullable=False)  # low | medium | high | urgent
     reason = Column(Text, nullable=False)
-    status = Column(String(32), default="proposed", nullable=False)  # proposed | approved | in_progress | completed | dismissed
+    why_assigned = Column(Text, nullable=True)
+    recommended_actions = Column(Text, nullable=True)
+    status = Column(String(32), default="proposed", nullable=False)  # proposed | approved | acknowledged | in_progress | submitted_for_review | revision_requested | completed | dismissed | cancelled
     approved_by_teacher_id = Column(Integer, ForeignKey("teachers.id"), nullable=True)
     approved_at = Column(DateTime(timezone=True), nullable=True)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
     follow_up_date = Column(Date, nullable=True)
     student_response = Column(Text, nullable=True)
+    latest_feedback = Column(Text, nullable=True)
+    latest_feedback_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     outcomes = relationship("InterventionOutcome", back_populates="intervention", cascade="all, delete-orphan")
+    tasks = relationship("StudyPlanTask", back_populates="intervention", cascade="all, delete-orphan")
+    submissions = relationship("InterventionSubmission", back_populates="intervention", cascade="all, delete-orphan", order_by="InterventionSubmission.submission_number.asc()")
+
+
+class InterventionSubmission(Base):
+    __tablename__ = "intervention_submissions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    intervention_id = Column(Integer, ForeignKey("interventions.id", ondelete="CASCADE"), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    submission_number = Column(Integer, default=1, nullable=False)
+    what_completed = Column(Text, nullable=False)
+    what_learned = Column(Text, nullable=True)
+    what_improved = Column(Text, nullable=True)
+    remaining_difficulties = Column(Text, nullable=True)
+    additional_notes = Column(Text, nullable=True)
+    needs_further_support = Column(Boolean, default=False, nullable=False)
+    completed_tasks_snapshot_json = Column(Text, nullable=True)
+    status = Column(String(32), default="pending_review", nullable=False)  # pending_review | revision_requested | accepted
+    teacher_feedback = Column(Text, nullable=True)
+    requested_corrections = Column(Text, nullable=True)
+    next_steps = Column(Text, nullable=True)
+    reviewed_by_teacher_id = Column(Integer, ForeignKey("teachers.id"), nullable=True)
+    submitted_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+
+    intervention = relationship("Intervention", back_populates="submissions")
 
 
 class InterventionOutcome(Base):
@@ -162,6 +201,7 @@ class ModelVersion(Base):
     metrics_json = Column(Text, nullable=False)
     confusion_matrix_json = Column(Text, nullable=False)
     calibration_json = Column(Text, nullable=True)
+    artifact_path = Column(String(500), nullable=True)
     is_demo_synthetic = Column(Boolean, default=True, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     trained_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -214,4 +254,32 @@ class AuditLog(Base):
     previous_value_json = Column(Text, nullable=True)
     new_value_json = Column(Text, nullable=True)
     source = Column(String(32), default="api", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+
+
+class AIChatMessage(Base):
+    __tablename__ = "ai_chat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    role_context = Column(String(32), nullable=False, index=True)  # student_mentor | teacher_assistant
+    subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True, index=True)
+    sender = Column(String(16), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    citations_json = Column(Text, nullable=True)
+    provider = Column(String(32), nullable=True)
+    model = Column(String(64), nullable=True)
+    fallback_used = Column(Boolean, default=False, nullable=False)
+    warning = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+
+
+class ImportPreview(Base):
+    __tablename__ = "import_previews"
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    import_type = Column(String(32), nullable=False)
+    payload_json = Column(Text, nullable=False)
+    committed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)

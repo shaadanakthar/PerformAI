@@ -1,7 +1,9 @@
 import csv
 import io
+import json
 import re
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 import openpyxl
@@ -22,13 +24,18 @@ from app.models.academic import (
     Teacher,
     User,
 )
-from app.models.performance import AssessmentMarks, AttendanceRecord, ExaminationResult, IA3RecoveryRecord
+from app.models.intelligence import ImportPreview
+from app.models.performance import AssessmentMarks, AttendanceRecord, IA3RecoveryRecord
 from app.services.academic_engine import (
     calculate_ia_component,
     calculate_subject_attendance,
-    evaluate_subject_result,
 )
-from app.services.summary_service import recalculate_student_summaries
+from app.services.ml_service import refresh_student_prediction
+from app.services.summary_service import (
+    recalculate_student_summaries,
+    resolve_academic_settings,
+    sync_subject_examination_result,
+)
 
 USN_PATTERN = re.compile(r"^4JK\d{2}[A-Z]{2}\d{3}$", re.IGNORECASE)
 TEACHER_ID_PATTERN = re.compile(r"^TCH\d{3,}$", re.IGNORECASE)
@@ -82,7 +89,7 @@ def _parse_year_num(val: Any) -> int:
 
 
 def _to_float_or_none(val: Any) -> float | None:
-    if val is None or (isinstance(val, float) and pd.isna(val)) or str(val).strip() == "":
+    if val is None or pd.isna(val) or str(val).strip() == "":
         return None
     return float(val)
 
@@ -240,13 +247,50 @@ def validate_import_preview(
             valid_rows.append(row_dict)
 
     preview_id = str(uuid.uuid4())
-    _PREVIEW_CACHE[preview_id] = {
+    payload = {
         "user_id": user_id,
         "import_type": import_type,
         "valid_rows": valid_rows,
         "errors": errors,
         "total_rows": len(df),
     }
+    _PREVIEW_CACHE[preview_id] = payload
+    clean_preview_rows = []
+    for r in valid_rows[:25]:
+        clean_preview_rows.append(
+            {
+                k: (None if pd.isna(v) else (v.item() if hasattr(v, "item") else v))
+                for k, v in r.items()
+                if not k.startswith("_")
+            }
+        )
+
+    def _json_safe(obj: Any):
+        if isinstance(obj, float) and pd.isna(obj):
+            return None
+        if hasattr(obj, "item"):
+            return obj.item()
+        return str(obj)
+
+    db_payload = {
+        "user_id": user_id,
+        "import_type": import_type,
+        "valid_rows": [
+            {k: (None if (isinstance(v, float) and pd.isna(v)) else v) for k, v in r.items()}
+            for r in valid_rows
+        ],
+        "errors": errors,
+        "total_rows": len(df),
+    }
+    db.add(
+        ImportPreview(
+            id=preview_id,
+            user_id=user_id,
+            import_type=import_type,
+            payload_json=json.dumps(db_payload, default=_json_safe),
+        )
+    )
+    db.commit()
 
     return {
         "preview_id": preview_id,
@@ -256,14 +300,22 @@ def validate_import_preview(
         "error_count": len(errors),
         "can_commit": len(valid_rows) > 0,
         "errors": errors[:100],
-        "preview_rows": [{k: v for k, v in r.items() if not k.startswith("_")} for r in valid_rows[:25]],
+        "preview_rows": clean_preview_rows,
     }
 
 
 def commit_import_preview(db: Session, *, preview_id: str, current_user) -> dict[str, Any]:
-    payload = _PREVIEW_CACHE.get(preview_id)
-    if not payload or payload["user_id"] != current_user.id:
-        raise HTTPException(status_code=404, detail="Import preview session not found or expired.")
+    preview_row = db.query(ImportPreview).filter(ImportPreview.id == preview_id).first()
+    if preview_row:
+        if preview_row.user_id != current_user.id:
+            raise HTTPException(status_code=404, detail="Import preview session not found or expired.")
+        if preview_row.committed_at is not None:
+            raise HTTPException(status_code=400, detail="Import preview has already been committed.")
+        payload = json.loads(preview_row.payload_json)
+    else:
+        payload = _PREVIEW_CACHE.get(preview_id)
+        if not payload or payload["user_id"] != current_user.id:
+            raise HTTPException(status_code=404, detail="Import preview session not found or expired.")
 
     import_type = payload["import_type"]
     valid_rows = payload["valid_rows"]
@@ -274,9 +326,11 @@ def commit_import_preview(db: Session, *, preview_id: str, current_user) -> dict
     subjects_by_code = {s.code.upper(): s for s in db.query(Subject).all()}
     semesters_by_num = {s.semester_number: s for s in db.query(Semester).all()}
     teacher_id = current_user.teacher_profile.id if current_user.teacher_profile else None
+    cfg = resolve_academic_settings(db)
 
     imported = 0
     touched_student_ids: set[int] = set()
+    touched_pred_pairs: set[tuple[int, int]] = set()
     for row in valid_rows:
         if import_type == "students":
             usn = row["USN"]
@@ -353,6 +407,7 @@ def commit_import_preview(db: Session, *, preview_id: str, current_user) -> dict
                     attendance_percentage=calc.percentage,
                     component=comp,
                     status_label=calc.status_label,
+                    condonation_status="pending_review" if calc.condonation_eligible else "none",
                     is_demo=False,
                     data_type="Bulk imported attendance",
                 )
@@ -363,6 +418,31 @@ def commit_import_preview(db: Session, *, preview_id: str, current_user) -> dict
                 rec.attendance_percentage = calc.percentage
                 rec.status_label = calc.status_label
                 rec.component = comp
+                if calc.percentage >= cfg["attendance_min_threshold"] or calc.percentage < cfg["attendance_condonation_floor"]:
+                    rec.condonation_status = "none"
+                elif calc.condonation_eligible and rec.condonation_status == "none":
+                    rec.condonation_status = "pending_review"
+            db.flush()
+            enrol = (
+                db.query(SubjectEnrolment)
+                .filter(SubjectEnrolment.student_id == student.id, SubjectEnrolment.subject_id == subject.id)
+                .order_by(SubjectEnrolment.attempt_number.desc())
+                .first()
+            )
+            if enrol:
+                marks = db.query(AssessmentMarks).filter(AssessmentMarks.enrolment_id == enrol.id).first()
+                if marks:
+                    sync_subject_examination_result(
+                        db,
+                        student_id=student.id,
+                        subject=subject,
+                        enrolment=enrol,
+                        marks=marks,
+                        att=rec,
+                        cfg=cfg,
+                    )
+            touched_student_ids.add(student.id)
+            touched_pred_pairs.add((student.id, subject.id))
             imported += 1
 
         elif import_type == "marks":
@@ -387,37 +467,38 @@ def commit_import_preview(db: Session, *, preview_id: str, current_user) -> dict
             ia1 = row["_IA1_Marks_50"]
             ia2 = row["_IA2_Marks_50"]
             ia3 = row["_IA3_Marks_50"]
-            ia_calc = calculate_ia_component(ia1, ia2, ia3)
+            ia_calc = calculate_ia_component(
+                ia1,
+                ia2,
+                ia3,
+                ia3_recovery_min_pass=cfg["ia3_recovery_min_pass"],
+                ia3_eligibility_threshold=cfg["ia3_eligibility_threshold"],
+            )
 
             if subject.is_lab:
-                viva = row["_Lab_Viva_Marks_5"] or 0.0
-                rec_m = row["_Lab_Writing_Record_Marks_10"] or 0.0
-                exe = row["_Lab_Execution_Marks_10"] or 0.0
+                viva = row["_Lab_Viva_Marks_5"] if row["_Lab_Viva_Marks_5"] is not None else 0.0
+                rec_m = row["_Lab_Writing_Record_Marks_10"] if row["_Lab_Writing_Record_Marks_10"] is not None else 0.0
+                exe = row["_Lab_Execution_Marks_10"] if row["_Lab_Execution_Marks_10"] is not None else 0.0
                 cw_total = round(viva + rec_m + exe, 2)
                 a1 = a2 = qz = None
                 cw_type = "Lab practical: Viva 5 + Writing/Record 10 + Execution 10"
             else:
-                a1 = row["_Assignment_1_Marks_8"] or 0.0
-                a2 = row["_Assignment_2_Marks_8"] or 0.0
-                qz = row["_Quiz_Marks_9"] or 0.0
+                a1 = row["_Assignment_1_Marks_8"] if row["_Assignment_1_Marks_8"] is not None else 0.0
+                a2 = row["_Assignment_2_Marks_8"] if row["_Assignment_2_Marks_8"] is not None else 0.0
+                qz = row["_Quiz_Marks_9"] if row["_Quiz_Marks_9"] is not None else 0.0
                 cw_total = round(a1 + a2 + qz, 2)
                 viva = rec_m = exe = None
                 cw_type = "Continuous assessment: Assignment 1 8 + Assignment 2 8 + Quiz 9"
 
-            ext_raw = row["_External_Marks_Raw_100"] or 0.0
-            res_calc = evaluate_subject_result(
-                ia_component_25=ia_calc.ia_component_25,
-                coursework_total_25=cw_total,
-                external_raw_100=ext_raw,
-                is_lab=subject.is_lab,
-                attempt_number=enrol.attempt_number,
-            )
+            ext_raw = row["_External_Marks_Raw_100"]
 
             marks = db.query(AssessmentMarks).filter(AssessmentMarks.enrolment_id == enrol.id).first()
             if not marks:
                 marks = AssessmentMarks(enrolment_id=enrol.id, student_id=student.id, subject_id=subject.id)
                 db.add(marks)
                 db.flush()
+            elif marks.workflow_state == "finalized":
+                marks.version += 1
 
             marks.ia1_50 = ia1
             marks.ia2_50 = ia2
@@ -433,8 +514,6 @@ def commit_import_preview(db: Session, *, preview_id: str, current_user) -> dict
             marks.coursework_type = cw_type
             marks.coursework_total_25 = cw_total
             marks.external_raw_100 = ext_raw
-            marks.external_converted_50 = res_calc.external_converted_50
-            marks.overall_total_100 = res_calc.overall_total_100
             marks.updated_by_teacher_id = teacher_id
             marks.data_type = "Bulk imported marks"
 
@@ -451,41 +530,25 @@ def commit_import_preview(db: Session, *, preview_id: str, current_user) -> dict
             ia3_rec.retained_scores = marks.ia_marks_used_top_two
             ia3_rec.eligibility_reason = ia_calc.eligibility_reason
 
-            exam = (
-                db.query(ExaminationResult)
-                .filter(
-                    ExaminationResult.student_id == student.id,
-                    ExaminationResult.subject_id == subject.id,
-                    ExaminationResult.attempt_number == enrol.attempt_number,
-                )
-                .first()
+            sync_subject_examination_result(
+                db,
+                student_id=student.id,
+                subject=subject,
+                enrolment=enrol,
+                marks=marks,
+                cfg=cfg,
             )
-            if not exam:
-                exam = ExaminationResult(
-                    student_id=student.id,
-                    subject_id=subject.id,
-                    semester_id=subject.semester_id,
-                    attempt_number=enrol.attempt_number,
-                    provisional_grade=res_calc.provisional_grade,
-                    official_grade=res_calc.official_grade,
-                    grade_point=res_calc.grade_point,
-                )
-                db.add(exam)
-            exam.overall_total_100 = res_calc.overall_total_100
-            exam.external_raw_100 = ext_raw
-            exam.external_passed = res_calc.external_passed
-            exam.aggregate_passed = res_calc.aggregate_passed
-            exam.provisional_grade = res_calc.provisional_grade
-            exam.official_grade = res_calc.official_grade
-            exam.grade_point = res_calc.grade_point
-            exam.is_passed = res_calc.is_passed
-            exam.failure_reason = res_calc.failure_reason
-            exam.repeat_grade_capped_e = res_calc.repeat_grade_capped_e
             touched_student_ids.add(student.id)
+            touched_pred_pairs.add((student.id, subject.id))
             imported += 1
 
     for sid in touched_student_ids:
         recalculate_student_summaries(db, sid)
+    for sid, sub_id in touched_pred_pairs:
+        refresh_student_prediction(db, sid, sub_id)
+
+    if preview_row:
+        preview_row.committed_at = datetime.now(timezone.utc)
 
     record_audit_log(
         db,
