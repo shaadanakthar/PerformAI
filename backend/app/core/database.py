@@ -41,11 +41,11 @@ def ensure_schema_upgrades(target_engine=engine) -> None:
             ("priority", "VARCHAR(24) NOT NULL DEFAULT 'medium'"),
             ("why_assigned", "TEXT"),
             ("recommended_actions", "TEXT"),
-            ("acknowledged_at", "DATETIME"),
+            ("acknowledged_at", "TIMESTAMP WITH TIME ZONE"),
             ("latest_feedback", "TEXT"),
-            ("latest_feedback_at", "DATETIME"),
-            ("completed_at", "DATETIME"),
-            ("updated_at", "DATETIME"),
+            ("latest_feedback_at", "TIMESTAMP WITH TIME ZONE"),
+            ("completed_at", "TIMESTAMP WITH TIME ZONE"),
+            ("updated_at", "TIMESTAMP WITH TIME ZONE"),
         ],
         "study_plan_tasks": [
             ("intervention_id", "INTEGER REFERENCES interventions(id) ON DELETE CASCADE"),
@@ -54,7 +54,7 @@ def ensure_schema_upgrades(target_engine=engine) -> None:
         ],
         "users": [
             ("token_version", "INTEGER NOT NULL DEFAULT 1"),
-            ("password_changed_at", "DATETIME"),
+            ("password_changed_at", "TIMESTAMP WITH TIME ZONE"),
         ],
         "model_versions": [
             ("artifact_path", "VARCHAR(500)"),

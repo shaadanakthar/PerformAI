@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     UPLOAD_DIRECTORY: str = str(BASE_DIR / "uploads")
     SEED_WORKBOOK_PATH: str = str(PROJECT_ROOT / "data" / "seed" / "performai_demo_dataset.xlsx")
 
+    SEED_DEMO_DATA: bool = True
     DEMO_MODE_ENABLED: bool = True
     DEMO_DEFAULT_STUDENT_PASS: str = "PerformAI@2026"
     DEMO_DEFAULT_TEACHER_PASS: str = "TeacherAI@2026"
@@ -49,6 +50,10 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_runtime_security(self) -> "Settings":
         env_name = (self.APP_ENV or "development").strip().lower()
+        # Automatic demo data is a development-only workflow.
+        if env_name != "development":
+            self.SEED_DEMO_DATA = False
+
         secret = (self.SECRET_KEY or "").strip()
         if env_name != "development":
             if secret in WEAK_SECRET_VALUES or len(secret) < 32:
@@ -61,6 +66,11 @@ class Settings(BaseSettings):
         # Normalize relative SQLite paths & upload directories against BASE_DIR (backend/)
         # so launching from repo root or backend/ always hits the same physical database.
         db_url = (self.DATABASE_URL or "").strip()
+        # Render exposes PostgreSQL URLs without a SQLAlchemy driver. Use psycopg 3.
+        if db_url.startswith("postgres://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + db_url[len("postgres://"):]
+        elif db_url.startswith("postgresql://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + db_url[len("postgresql://"):]
         if db_url.startswith("sqlite:///./"):
             rel_path = db_url[len("sqlite:///./"):]
             self.DATABASE_URL = f"sqlite:///{(BASE_DIR / rel_path).resolve().as_posix()}"

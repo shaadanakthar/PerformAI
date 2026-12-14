@@ -74,5 +74,4 @@ npm run build
 ---
 
 ## Deployment Notes
-- **Frontend (Vercel)**: Deploy `performai/frontend` with `NEXT_PUBLIC_API_URL` pointing to your hosted FastAPI URL.
-- **Backend (Render / Railway / Fly.io / VM)**: Run `uvicorn app.main:app --host 0.0.0.0 --port $PORT` with `DATABASE_URL` (PostgreSQL recommended in production), `SECRET_KEY`, `FRONTEND_URL`, and `GEMINI_API_KEY`.
+- **Vercel + Render**: See [Deployment Guide](docs/DEPLOYMENT.md) for the prepared Render Blueprint, required environment values, and deployment steps.

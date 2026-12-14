@@ -1,4 +1,6 @@
 from contextlib import asynccontextmanager
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -20,13 +22,31 @@ from app.routers import (
 from app.services.seed_service import seed_database_if_empty
 
 
+logger = logging.getLogger(__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     ensure_schema_upgrades(engine)
     db = SessionLocal()
     try:
-        seed_database_if_empty(db)
+        env_name = settings.APP_ENV.strip().lower()
+        if env_name != "development":
+            logger.info("Demo seeding skipped (APP_ENV=%s)", env_name)
+        elif not settings.SEED_DEMO_DATA:
+            logger.info("Demo seeding skipped (SEED_DEMO_DATA=false)")
+        else:
+            result = seed_database_if_empty(db)
+            if result.get("seeded"):
+                logger.info(
+                    "Demo seeding completed (students=%s, teachers=%s, subjects=%s)",
+                    result.get("students", 0),
+                    result.get("teachers", 0),
+                    result.get("subjects", 0),
+                )
+            else:
+                logger.info("Demo seeding skipped (database already populated)")
     finally:
         db.close()
     yield
@@ -39,9 +59,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+allowed_origins = [settings.FRONTEND_URL]
+if settings.APP_ENV.strip().lower() == "development":
+    allowed_origins.extend(["http://localhost:3000", "http://127.0.0.1:3000"])
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.FRONTEND_URL, "http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

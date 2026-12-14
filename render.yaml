@@ -1,0 +1,47 @@
+services:
+  - type: web
+    name: performai-api
+    runtime: python
+    plan: 1c-2g
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    disk:
+      name: performai-files
+      mountPath: /opt/render/project/src/backend/persist
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: performai-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false
+      - key: UPLOAD_DIRECTORY
+        value: /opt/render/project/src/backend/persist/uploads
+      - key: DEMO_MODE_ENABLED
+        value: "false"
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: DEMO_DEFAULT_STUDENT_PASS
+        generateValue: true
+      - key: DEMO_DEFAULT_TEACHER_PASS
+        generateValue: true
+      - key: DEV_OPERATOR_TOKEN
+        generateValue: true
+      - key: OPERATOR_API_TOKEN
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+
+databases:
+  - name: performai-db
+    plan: basic-256mb
+    databaseName: performai
+    user: performai
