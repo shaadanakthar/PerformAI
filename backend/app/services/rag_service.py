@@ -2,6 +2,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import math
 import re
 import uuid
@@ -20,9 +21,11 @@ from app.core.config import settings
 from app.core.security import get_teacher_assigned_subject_ids
 from app.models.academic import SubjectEnrolment
 from app.models.intelligence import DocumentChunk, UploadedDocument
+from app.services.document_storage import DocumentStorageError, get_document_storage
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".csv", ".xlsx", ".xls"}
 VECTOR_DIM = 128
+logger = logging.getLogger(__name__)
 
 
 def _hash_embedding(text: str) -> list[float]:
@@ -146,10 +149,15 @@ async def save_and_index_document(
             detail="No readable text could be extracted from this document. Empty or image-only files cannot be indexed.",
         )
 
-    safe_name = f"{uuid.uuid4().hex}_{orig_name}"
-    dest = Path(settings.UPLOAD_DIRECTORY).resolve() / safe_name
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(content)
+    safe_name = f"{uuid.uuid4().hex}{ext}"
+    try:
+        storage = get_document_storage()
+        storage.upload(safe_name, content)
+    except DocumentStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    is_local_storage = (settings.DOCUMENT_STORAGE_BACKEND or "local").strip().lower() == "local"
+    storage_ref = str((Path(settings.UPLOAD_DIRECTORY).resolve() / safe_name)) if is_local_storage else safe_name
 
     try:
         doc = UploadedDocument(
@@ -159,7 +167,7 @@ async def save_and_index_document(
             visibility=visibility,
             filename=orig_name,
             file_type=ext.lstrip("."),
-            storage_path=str(dest),
+            storage_path=storage_ref,
             page_count=page_count,
             chunk_count=len(chunks),
         )
@@ -182,11 +190,10 @@ async def save_and_index_document(
         return doc
     except Exception:
         db.rollback()
-        if dest.exists():
-            try:
-                dest.unlink()
-            except OSError:
-                pass
+        try:
+            storage.delete(safe_name)
+        except DocumentStorageError:
+            logger.warning("Uploaded document cleanup failed after database error")
         raise
 
 
@@ -204,13 +211,22 @@ def delete_document_with_cleanup(db: Session, *, doc: UploadedDocument) -> None:
     db.commit()
 
     if remaining_refs == 0 and storage_path:
-        upload_root = Path(settings.UPLOAD_DIRECTORY).resolve()
-        try:
-            target = Path(storage_path).resolve()
-            if (upload_root == target.parent or upload_root in target.parents) and target.exists() and target.is_file():
-                target.unlink()
-        except OSError:
-            pass
+        if (settings.DOCUMENT_STORAGE_BACKEND or "local").strip().lower() == "local":
+            upload_root = Path(settings.UPLOAD_DIRECTORY).resolve()
+            try:
+                target = Path(storage_path).resolve()
+                if (upload_root == target.parent or upload_root in target.parents) and target.exists() and target.is_file():
+                    target.unlink()
+            except OSError:
+                logger.warning("Local document cleanup failed after database deletion")
+        else:
+            try:
+                get_document_storage().delete(storage_path)
+            except DocumentStorageError:
+                # Metadata and chunks are already removed. Keep the existing
+                # best-effort cleanup behavior and leave a diagnostic for the
+                # operator to remove an orphaned private object if needed.
+                logger.warning("Remote document cleanup failed after database deletion")
 
 
 def list_accessible_documents(db: Session, current_user) -> list[UploadedDocument]:

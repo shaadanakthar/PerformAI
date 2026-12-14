@@ -10,6 +10,8 @@ if settings.DATABASE_URL.startswith("sqlite"):
 engine = create_engine(
     settings.DATABASE_URL,
     connect_args=connect_args,
+    pool_pre_ping=not settings.DATABASE_URL.startswith("sqlite"),
+    pool_recycle=300 if settings.DATABASE_URL.startswith("postgresql") else -1,
     future=True,
 )
 

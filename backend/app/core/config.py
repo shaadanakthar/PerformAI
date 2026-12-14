@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlparse
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -39,6 +40,10 @@ class Settings(BaseSettings):
     BACKEND_URL: str = "http://localhost:8000"
     UPLOAD_DIRECTORY: str = str(BASE_DIR / "uploads")
     SEED_WORKBOOK_PATH: str = str(PROJECT_ROOT / "data" / "seed" / "performai_demo_dataset.xlsx")
+    DOCUMENT_STORAGE_BACKEND: str = "local"
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "performai-documents"
 
     SEED_DEMO_DATA: bool = True
     DEMO_MODE_ENABLED: bool = True
@@ -53,6 +58,29 @@ class Settings(BaseSettings):
         # Automatic demo data is a development-only workflow.
         if env_name != "development":
             self.SEED_DEMO_DATA = False
+
+        storage_backend = (self.DOCUMENT_STORAGE_BACKEND or "local").strip().lower()
+        if storage_backend not in {"local", "supabase"}:
+            raise ValueError("DOCUMENT_STORAGE_BACKEND must be 'local' or 'supabase'.")
+        self.DOCUMENT_STORAGE_BACKEND = storage_backend
+        if storage_backend == "supabase" and not all(
+            value.strip()
+            for value in (self.SUPABASE_URL, self.SUPABASE_SERVICE_ROLE_KEY, self.SUPABASE_STORAGE_BUCKET)
+        ):
+            raise ValueError(
+                "SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_STORAGE_BUCKET "
+                "are required when DOCUMENT_STORAGE_BACKEND=supabase."
+            )
+        if storage_backend == "supabase":
+            storage_url = urlparse(self.SUPABASE_URL.strip())
+            if (
+                storage_url.scheme != "https"
+                or not storage_url.netloc
+                or storage_url.path not in ("", "/")
+                or storage_url.query
+                or storage_url.fragment
+            ):
+                raise ValueError("SUPABASE_URL must be an HTTPS project URL without a path.")
 
         secret = (self.SECRET_KEY or "").strip()
         if env_name != "development":
