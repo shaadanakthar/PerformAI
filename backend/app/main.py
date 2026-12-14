@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,40 @@ from app.services.seed_service import seed_database_if_empty
 
 
 logger = logging.getLogger(__name__)
+
+
+def configure_cors(app: FastAPI, frontend_url: str, app_env: str) -> list[str]:
+    """Configure credentialed CORS for one exact frontend origin plus dev localhost."""
+    frontend_url = (frontend_url or "").strip()
+    parsed = urlsplit(frontend_url)
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("FRONTEND_URL must be a frontend origin (scheme and host only).")
+
+    # Browsers send an origin without a trailing slash. Normalize common
+    # dashboard input that includes one before registering the allowlist.
+    frontend_origin = f"{parsed.scheme.lower()}://{parsed.netloc}"
+    allowed_origins = [frontend_origin]
+    if (app_env or "").strip().lower() == "development":
+        for development_origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+            if development_origin not in allowed_origins:
+                allowed_origins.append(development_origin)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    return allowed_origins
 
 
 @asynccontextmanager
@@ -59,17 +94,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-allowed_origins = [settings.FRONTEND_URL]
-if settings.APP_ENV.strip().lower() == "development":
-    allowed_origins.extend(["http://localhost:3000", "http://127.0.0.1:3000"])
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+allowed_origins = configure_cors(app, settings.FRONTEND_URL, settings.APP_ENV)
 
 app.include_router(auth.router)
 app.include_router(students.router)
